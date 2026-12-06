@@ -2110,10 +2110,33 @@ TEST_CASE("Setpoint writes round to whole degrees F", "[hub][setpoint][celsius]"
     REQUIRE(hub.pending_write(0).first ==
             registers::IZ2_HEAT_SP_WRITE_BASE);
     REQUIRE(hub.pending_write(0).second == 710);
+    // Optimistic cache holds the rounded value, so the climate UI does not
+    // flick back to the pre-write value once the cooldown ends.
+    REQUIRE(hub.get_zone_data(1).heating_setpoint == Catch::Approx(71.0f));
 
     REQUIRE(hub.set_zone_cooling_setpoint(1, 74.6f));
     REQUIRE(hub.pending_write(1).first ==
             registers::IZ2_COOL_SP_WRITE_BASE);
     REQUIRE(hub.pending_write(1).second == 750);
+    REQUIRE(hub.get_zone_data(1).cooling_setpoint == Catch::Approx(75.0f));
+  }
+
+  SECTION("NAN setpoints are rejected without queueing a write") {
+    TestableHub hub;
+    drive_setup_thermostat(hub, 1, 300);
+    REQUIRE(hub.has_awl_thermostat_controls());
+    REQUIRE(hub.pending_writes() == 0);
+
+    REQUIRE_FALSE(hub.set_heating_setpoint(NAN));
+    REQUIRE_FALSE(hub.set_cooling_setpoint(NAN));
+    REQUIRE(hub.pending_writes() == 0);
+    REQUIRE(std::isnan(hub.get_heating_setpoint()));
+    REQUIRE(std::isnan(hub.get_cooling_setpoint()));
+
+    REQUIRE_FALSE(hub.set_zone_heating_setpoint(1, NAN));
+    REQUIRE_FALSE(hub.set_zone_cooling_setpoint(1, NAN));
+    REQUIRE(hub.pending_writes() == 0);
+    REQUIRE(std::isnan(hub.get_zone_data(1).heating_setpoint));
+    REQUIRE(std::isnan(hub.get_zone_data(1).cooling_setpoint));
   }
 }

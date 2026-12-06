@@ -138,7 +138,14 @@ void AuroraClimate::control(const climate::ClimateCall &call) {
                   ? this->parent_->set_zone_heating_setpoint(this->zone_, temp_f)
                   : this->parent_->set_heating_setpoint(temp_f);
     if (ok) {
-      this->target_temperature_low = temp_c;
+      // Publish the rounded value the hardware will actually hold, read back from
+      // the hub's optimistic cache. Writing temp_c here makes HA jump when the
+      // write cooldown ends and the rounded hub value is read.
+      float rounded_f = this->is_iz2_mode_()
+                            ? this->parent_->get_zone_data(this->zone_).heating_setpoint
+                            : this->parent_->get_heating_setpoint();
+      this->target_temperature_low =
+          std::isnan(rounded_f) ? temp_c : fahrenheit_to_celsius(rounded_f);
     }
   }
   
@@ -149,7 +156,12 @@ void AuroraClimate::control(const climate::ClimateCall &call) {
                   ? this->parent_->set_zone_cooling_setpoint(this->zone_, temp_f)
                   : this->parent_->set_cooling_setpoint(temp_f);
     if (ok) {
-      this->target_temperature_high = temp_c;
+      // Publish the rounded value the hardware will actually hold (see heating above).
+      float rounded_f = this->is_iz2_mode_()
+                            ? this->parent_->get_zone_data(this->zone_).cooling_setpoint
+                            : this->parent_->get_cooling_setpoint();
+      this->target_temperature_high =
+          std::isnan(rounded_f) ? temp_c : fahrenheit_to_celsius(rounded_f);
     }
   }
 
