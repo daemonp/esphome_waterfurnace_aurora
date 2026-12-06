@@ -435,9 +435,12 @@ inline constexpr size_t EEV2_CTL_BITS_COUNT = 3;
 // ============================================================================
 
 /// Convert raw signed tenths (int16 / 10.0). Standalone convenience function.
-/// Sentinel values (-999.9 = 0xD8F1, 999.9 = 0x270F) map to NAN.
+/// Sentinel values map to NAN:
+///   0xD8F1 (-999.9), 0x270F (999.9) — legacy "no reading" markers
+///   0x7FFF (3276.7), 0x8000 (-3276.8) — unpopulated FP1/FP2 registers on
+///   boards that do not populate the sensor (e.g. water-to-water FP2)
 inline float to_signed_tenths(uint16_t value) {
-  if (value == 0xD8F1 || value == 0x270F) return NAN;
+  if (value == 0xD8F1 || value == 0x270F || value == 0x7FFF || value == 0x8000) return NAN;
   return static_cast<int16_t>(value) / 10.0f;
 }
 
