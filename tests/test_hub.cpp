@@ -25,6 +25,12 @@ struct TestableHub : public WaterFurnaceAurora {
   void publish_humidity(const RegisterMap &regs) {
     this->publish_humidity_control_sensors_(regs);
   }
+  bool detect_unready(const RegisterMap &regs) const {
+    return this->detect_looks_unready_(regs);
+  }
+  bool ecm_blower() const { return this->is_ecm_blower(); }
+  bool vs_pump() const { return this->is_vs_pump(); }
+  bool awl_axb_controls() const { return this->awl_axb(); }
 };
 
 // Helper kept for call-site readability after a send.
@@ -609,7 +615,15 @@ static void drive_setup_thermostat(WaterFurnaceAurora &hub, uint16_t installed_v
   hub.loop();
   hub.mock_get_transmitted();
   complete_tx(hub, 0);
-  std::vector<uint16_t> id_values(18, 0x2020);
+  // Real model string so the ERROR_BACKOFF resume path stays on component
+  // detection instead of falling back to the ID read.
+  std::string id = "NEW066D10HCSS0DN";
+  id.resize(36, ' ');
+  std::vector<uint16_t> id_values(18, 0);
+  for (size_t i = 0; i < 18; i++) {
+    id_values[i] = static_cast<uint16_t>(
+        (static_cast<uint8_t>(id[i * 2]) << 8) | static_cast<uint8_t>(id[i * 2 + 1]));
+  }
   hub.mock_receive(make_response_03(id_values));
   set_millis(50);
   hub.loop();
@@ -643,6 +657,46 @@ static void drive_setup_thermostat(WaterFurnaceAurora &hub, uint16_t installed_v
   hub.mock_receive(make_response_42({{3001, 0}, {3322, 0}, {3325, 0}}));
   set_millis(150);
   hub.loop();
+}
+
+/// Ride out the detect retries for a fixture whose detect response is
+/// implausible (a board installed at v0.00), then complete the VS probe.
+/// Uses the same value mapping as drive_setup_thermostat().
+static void finish_unready_detect(TestableHub &hub, uint16_t installed_val,
+                                  uint16_t version_raw, bool humidifier) {
+  while (hub.get_state() == State::ERROR_BACKOFF) {
+    set_millis(millis() + WaterFurnaceAurora::DETECT_RETRY_DELAY_MS + 1);
+    hub.loop();  // backoff expires -> SETUP_DETECT_COMPONENTS
+    hub.loop();  // send detect
+    auto tx = hub.mock_get_transmitted();
+    size_t num_detect_regs = (tx.size() - 4) / 2;
+    std::vector<std::pair<uint16_t, uint16_t>> detect_vals;
+    for (size_t i = 0; i < num_detect_regs; i++) {
+      uint16_t addr = (tx[2 + i * 2] << 8) | tx[3 + i * 2];
+      uint16_t val = 3;
+      if (addr == registers::THERMOSTAT_INSTALLED) val = installed_val;
+      if (addr == registers::THERMOSTAT_VERSION) val = version_raw;
+      if (addr == registers::BLOWER_TYPE) val = 0;
+      if (addr == registers::ENERGY_MONITOR) val = 0;
+      if (addr == registers::PUMP_TYPE) val = 0;
+      if (addr == registers::DIP_SWITCH_STATUS && humidifier) val = 0x10;
+      if (addr >= 88 && addr <= 91) val = 0x2020;
+      detect_vals.emplace_back(addr, val);
+    }
+    complete_tx(hub, millis());
+    hub.mock_receive(make_response_42(detect_vals));
+    set_millis(millis() + 50);
+    hub.loop();
+  }
+
+  if (hub.get_state() == State::SETUP_DETECT_VS) {
+    hub.loop();  // send VS probe
+    hub.mock_get_transmitted();
+    complete_tx(hub, millis());
+    hub.mock_receive(make_response_42({{3001, 0}, {3322, 0}, {3325, 0}}));
+    set_millis(millis() + 50);
+    hub.loop();
+  }
 }
 
 TEST_CASE("Full setup flow with mock UART", "[hub][state][integration]") {
@@ -1672,9 +1726,15 @@ TEST_CASE("awl_thermostat requires installed and version >= 3.0", "[hub][awl][ca
   }
 
   SECTION("installed + version 0.00 (dry-contact garbage version)") {
-    WaterFurnaceAurora hub;
+    TestableHub hub;
     set_millis(0);
     drive_setup_thermostat(hub, 1, 0);
+    // Installed with v0.00 looks like an unready ABC: detection backs off and
+    // retries before accepting the values.
+    REQUIRE_FALSE(hub.is_setup_complete());
+    REQUIRE(hub.get_state() == State::ERROR_BACKOFF);
+    finish_unready_detect(hub, 1, 0, false);
+    REQUIRE(hub.is_setup_complete());
     REQUIRE(hub.has_thermostat());
     REQUIRE_FALSE(hub.has_awl_thermostat_controls());
   }
@@ -2139,4 +2199,225 @@ TEST_CASE("Setpoint writes round to whole degrees F", "[hub][setpoint][celsius]"
     REQUIRE(std::isnan(hub.get_zone_data(1).heating_setpoint));
     REQUIRE(std::isnan(hub.get_zone_data(1).cooling_setpoint));
   }
+}
+
+// #38 — detection must retry when the ABC answers before it is ready
+// ============================================================================
+
+TEST_CASE("detect_looks_unready_ flags installed boards at v0.00",
+          "[hub][setup][detect]") {
+  TestableHub hub;
+
+  auto regs = [](std::initializer_list<std::pair<uint16_t, uint16_t>> vals) {
+    RegisterMap m(vals.begin(), vals.end());
+    std::sort(m.begin(), m.end(),
+              [](const auto &a, const auto &b) { return a.first < b.first; });
+    return m;
+  };
+
+  SECTION("AXB installed with version 0.00") {
+    REQUIRE(hub.detect_unready(regs({{registers::AXB_INSTALLED, 1},
+                                     {registers::AXB_VERSION, 0}})));
+  }
+
+  SECTION("AXB installed with a real version") {
+    REQUIRE_FALSE(hub.detect_unready(regs({{registers::AXB_INSTALLED, 0},
+                                           {registers::AXB_VERSION, 401}})));
+  }
+
+  SECTION("AXB absent with version 0.00 is plausible") {
+    REQUIRE_FALSE(hub.detect_unready(regs({{registers::AXB_INSTALLED, 3},
+                                           {registers::AXB_VERSION, 0}})));
+  }
+
+  SECTION("thermostat installed with version 0.00") {
+    REQUIRE(hub.detect_unready(regs({{registers::THERMOSTAT_INSTALLED, 0},
+                                     {registers::THERMOSTAT_VERSION, 0}})));
+  }
+
+  SECTION("thermostat installed with a real version") {
+    REQUIRE_FALSE(hub.detect_unready(regs({{registers::THERMOSTAT_INSTALLED, 0},
+                                           {registers::THERMOSTAT_VERSION, 406}})));
+  }
+
+  SECTION("IZ2 installed with version 0.00") {
+    REQUIRE(hub.detect_unready(regs({{registers::IZ2_INSTALLED, 0},
+                                     {registers::IZ2_VERSION, 0}})));
+  }
+
+  SECTION("IZ2 unsupported (0xFFFF) with version 0.00 is plausible") {
+    REQUIRE_FALSE(hub.detect_unready(regs({{registers::IZ2_INSTALLED, 0xFFFF},
+                                           {registers::IZ2_VERSION, 0}})));
+  }
+
+  SECTION("all detected boards have real versions") {
+    REQUIRE_FALSE(hub.detect_unready(regs({{registers::AXB_INSTALLED, 1},
+                                           {registers::AXB_VERSION, 401},
+                                           {registers::THERMOSTAT_INSTALLED, 0},
+                                           {registers::THERMOSTAT_VERSION, 406},
+                                           {registers::IZ2_INSTALLED, 3}})));
+  }
+}
+
+namespace {
+
+// Drive setup through the ID exchange and one detect request. Returns the
+// addresses requested so the caller can build the response.
+std::vector<uint16_t> start_detect_request(WaterFurnaceAurora &hub, uint32_t t) {
+  hub.setup();
+  hub.loop();
+  hub.mock_get_transmitted();
+  complete_tx(hub, t);
+
+  // A non-empty model keeps the ERROR_BACKOFF resume path on component
+  // detection (it falls back to the ID read when the model is empty).
+  std::string id = "NEW066D10HCSS0DN";
+  id.resize(36, ' ');
+  std::vector<uint16_t> id_values(18, 0);
+  for (size_t i = 0; i < 18; i++) {
+    id_values[i] = static_cast<uint16_t>(
+        (static_cast<uint8_t>(id[i * 2]) << 8) | static_cast<uint8_t>(id[i * 2 + 1]));
+  }
+  hub.mock_receive(make_response_03(id_values));
+  set_millis(t + 50);
+  hub.loop();  // process ID -> SETUP_DETECT_COMPONENTS
+  hub.loop();  // send detect request
+  auto tx = hub.mock_get_transmitted();
+  std::vector<uint16_t> addrs;
+  size_t num = (tx.size() - 4) / 2;
+  for (size_t i = 0; i < num; i++)
+    addrs.push_back(static_cast<uint16_t>((tx[2 + i * 2] << 8) | tx[3 + i * 2]));
+  return addrs;
+}
+
+std::vector<std::pair<uint16_t, uint16_t>>
+zeroed_detect(const std::vector<uint16_t> &addrs) {
+  std::vector<std::pair<uint16_t, uint16_t>> vals;
+  for (auto addr : addrs) vals.emplace_back(addr, 0);
+  return vals;
+}
+
+std::vector<std::pair<uint16_t, uint16_t>>
+good_detect(const std::vector<uint16_t> &addrs) {
+  std::vector<std::pair<uint16_t, uint16_t>> vals;
+  for (auto addr : addrs) {
+    uint16_t val = 3;  // absent for component-status registers
+    if (addr == registers::AXB_INSTALLED) val = 1;
+    else if (addr == registers::AXB_VERSION) val = 401;
+    else if (addr == registers::THERMOSTAT_INSTALLED) val = 1;
+    else if (addr == registers::THERMOSTAT_VERSION) val = 406;
+    else if (addr == registers::BLOWER_TYPE) val = 2;   // ECM
+    else if (addr == registers::ENERGY_MONITOR) val = 2;
+    else if (addr == registers::PUMP_TYPE) val = 3;     // VS pump
+    else if (addr == registers::AXB_INPUTS) val = 0x080;  // not dehumidifier
+    else if (addr >= registers::ABC_PROGRAM && addr <= registers::ABC_PROGRAM + 3) val = 0;
+    vals.emplace_back(addr, val);
+  }
+  return vals;
+}
+
+}  // namespace
+
+TEST_CASE("Zeroed detect retries, then a later good detect replaces it",
+          "[hub][setup][detect]") {
+  TestableHub hub;
+  set_millis(0);
+  auto addrs = start_detect_request(hub, 0);
+  REQUIRE_FALSE(addrs.empty());
+
+  // ABC not ready: every register reads 0.
+  complete_tx(hub, 50);
+  hub.mock_receive(make_response_42(zeroed_detect(addrs)));
+  set_millis(100);
+  hub.loop();
+
+  REQUIRE_FALSE(hub.is_setup_complete());
+  REQUIRE(hub.get_state() == State::ERROR_BACKOFF);
+  REQUIRE(hub.get_detect_retry_count() == 1);
+  // Nothing from the unready response was adopted.
+  REQUIRE_FALSE(hub.get_axb_status());
+  REQUIRE_FALSE(hub.has_thermostat());
+  REQUIRE_FALSE(hub.has_iz2());
+
+  // After the delay the hub re-runs detection.
+  uint32_t retry_at = 100 + WaterFurnaceAurora::DETECT_RETRY_DELAY_MS + 1;
+  set_millis(retry_at);
+  hub.loop();  // ERROR_BACKOFF -> SETUP_DETECT_COMPONENTS
+  REQUIRE(hub.get_state() == State::SETUP_DETECT_COMPONENTS);
+  hub.loop();  // send detect
+  auto tx = hub.mock_get_transmitted();
+  REQUIRE(tx.size() > 0);
+
+  addrs.clear();
+  size_t num = (tx.size() - 4) / 2;
+  for (size_t i = 0; i < num; i++)
+    addrs.push_back(static_cast<uint16_t>((tx[2 + i * 2] << 8) | tx[3 + i * 2]));
+
+  complete_tx(hub, retry_at);
+  hub.mock_receive(make_response_42(good_detect(addrs)));
+  set_millis(retry_at + 50);
+  hub.loop();  // process detect -> SETUP_DETECT_VS
+  hub.loop();  // send VS probe
+  hub.mock_get_transmitted();
+  complete_tx(hub, retry_at + 50);
+  hub.mock_receive(make_response_42({{3001, 1}, {3322, 0}, {3325, 0}}));
+  set_millis(retry_at + 100);
+  hub.loop();
+
+  REQUIRE(hub.is_setup_complete());
+  REQUIRE(hub.get_axb_status());
+  REQUIRE(hub.awl_axb_controls());  // v4.01
+  REQUIRE(hub.has_thermostat());
+  REQUIRE(hub.has_awl_thermostat_controls());  // v4.06
+  REQUIRE_FALSE(hub.has_iz2());
+  REQUIRE(hub.ecm_blower());
+  REQUIRE(hub.vs_pump());
+  REQUIRE_FALSE(hub.has_dehumidifier());
+  REQUIRE(hub.get_detect_retry_count() == 0);
+
+  // Poll list was rebuilt from the good detect: AWL ambient is now polled.
+  set_millis(retry_at + 200);
+  hub.update();
+  tx = hub.mock_get_transmitted();
+  std::set<uint16_t> polled;
+  num = (tx.size() - 4) / 2;
+  for (size_t i = 0; i < num; i++)
+    polled.insert(static_cast<uint16_t>((tx[2 + i * 2] << 8) | tx[3 + i * 2]));
+  REQUIRE(polled.count(registers::AMBIENT_TEMP) == 1);
+}
+
+TEST_CASE("Detection accepts unready values after max retries",
+          "[hub][setup][detect]") {
+  TestableHub hub;
+  set_millis(0);
+  auto addrs = start_detect_request(hub, 0);
+  uint32_t t = 50;
+
+  // First MAX_DETECT_RETRIES unready responses all back off.
+  for (uint8_t i = 0; i < WaterFurnaceAurora::MAX_DETECT_RETRIES; i++) {
+    complete_tx(hub, t);
+    hub.mock_receive(make_response_42(zeroed_detect(addrs)));
+    set_millis(t + 50);
+    hub.loop();
+    REQUIRE(hub.get_detect_retry_count() == i + 1);
+    REQUIRE(hub.get_state() == State::ERROR_BACKOFF);
+
+    t += 50 + WaterFurnaceAurora::DETECT_RETRY_DELAY_MS;
+    set_millis(t);
+    hub.loop();  // backoff expires
+    hub.loop();  // send detect again
+    auto tx = hub.mock_get_transmitted();
+    addrs.clear();
+    size_t num = (tx.size() - 4) / 2;
+    for (size_t k = 0; k < num; k++)
+      addrs.push_back(static_cast<uint16_t>((tx[2 + k * 2] << 8) | tx[3 + k * 2]));
+  }
+
+  // Next unready response is accepted so a genuine 0.00 cannot loop forever.
+  complete_tx(hub, t);
+  hub.mock_receive(make_response_42(zeroed_detect(addrs)));
+  set_millis(t + 50);
+  hub.loop();
+  REQUIRE(hub.get_state() == State::SETUP_DETECT_VS);  // proceeded past detect
+  REQUIRE(hub.get_detect_retry_count() == WaterFurnaceAurora::MAX_DETECT_RETRIES);
 }
