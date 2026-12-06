@@ -6,7 +6,9 @@ An ESPHome/C++ port of the [waterfurnace_aurora Ruby gem](https://github.com/ccu
 
 ## Prerequisites
 
-- **ESPHome 2026.1.x** or newer (the water heater platform requires 2026.1+)
+- **ESPHome 2026.1.x** or newer (the water heater platform requires 2026.1+).
+  Tested against 2026.11.2 stable and 2026.12.0b1 beta; see
+  [docs/ESPHOME_COMPATIBILITY.md](docs/ESPHOME_COMPATIBILITY.md).
 - **Home Assistant 2024.1** or newer (for full entity support)
 
 ## Supported Systems

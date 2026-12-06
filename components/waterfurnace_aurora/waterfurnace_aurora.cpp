@@ -309,7 +309,8 @@ void WaterFurnaceAurora::update_connected_(bool connected) {
   if (connected) {
     ESP_LOGI(TAG, "Heat pump connected");
   } else {
-    ESP_LOGW(TAG, "Heat pump disconnected (no response for %ds)", this->connected_timeout_ / 1000);
+    ESP_LOGW(TAG, "Heat pump disconnected (no response for %lus)",
+             static_cast<unsigned long>(this->connected_timeout_ / 1000));
   }
 }
 
@@ -445,8 +446,10 @@ void WaterFurnaceAurora::dump_config() {
   ESP_LOGCONFIG(TAG, "  Address: 0x%02X", this->address_);
   ESP_LOGCONFIG(TAG, "  Flow Control Pin: %s", this->flow_control_pin_ != nullptr ? "configured" : "not configured");
   ESP_LOGCONFIG(TAG, "  Read Retries: %d", this->read_retries_);
-  ESP_LOGCONFIG(TAG, "  Update Interval: %dms", this->get_update_interval());
-  ESP_LOGCONFIG(TAG, "  Connected Timeout: %dms", this->connected_timeout_);
+  ESP_LOGCONFIG(TAG, "  Update Interval: %lums",
+                static_cast<unsigned long>(this->get_update_interval()));
+  ESP_LOGCONFIG(TAG, "  Connected Timeout: %lums",
+                static_cast<unsigned long>(this->connected_timeout_));
   ESP_LOGCONFIG(TAG, "  Connected Sensor: %s", this->connected_sensor_ != nullptr ? "configured" : "not configured");
   if (!this->model_number_.empty()) {
     ESP_LOGCONFIG(TAG, "  Model: %s", this->model_number_.c_str());
