@@ -16,6 +16,9 @@ struct TestableHub : public WaterFurnaceAurora {
   bool get_dealer_info_read() const { return this->dealer_info_read_; }
   size_t get_response_frame_len() const { return this->response_frame_len_; }
   size_t pending_writes() const { return this->pending_writes_len_; }
+  std::pair<uint16_t, uint16_t> pending_write(size_t i) const {
+    return this->pending_writes_[i];
+  }
   void inject_register(uint16_t addr, uint16_t value) {
     reg_insert(this->register_cache_, addr, value);
   }
@@ -2059,5 +2062,81 @@ TEST_CASE("Number entity rejects 255 % humidistat targets", "[number][humidistat
 
     hum.control_now(40.0f);
     REQUIRE_FALSE(hum.has_state_);
+  }
+}
+
+// ============================================================================
+// Celsius setpoint rounding — the AWL thermostat stores whole degrees F and
+// truncates tenths, so fractional F values landed one degree low.
+// ============================================================================
+
+TEST_CASE("Setpoint writes round to whole degrees F", "[hub][setpoint][celsius]") {
+  set_millis(0);
+
+  SECTION("heating setpoint rounds instead of truncating") {
+    TestableHub hub;
+    drive_setup_thermostat(hub, 1, 300);  // AWL thermostat
+    REQUIRE(hub.has_awl_thermostat_controls());
+
+    REQUIRE(hub.set_heating_setpoint(70.7f));  // 21.5 C
+    REQUIRE(hub.pending_writes() == 1);
+    auto w = hub.pending_write(0);
+    REQUIRE(w.first == registers::HEATING_SETPOINT_WRITE);
+    REQUIRE(w.second == 710);                   // 71 F, not 70 F
+    REQUIRE(hub.get_heating_setpoint() == Catch::Approx(71.0f));
+
+    REQUIRE(hub.set_heating_setpoint(71.6f));  // 22.0 C
+    REQUIRE(hub.pending_write(0).second == 720);
+    REQUIRE(hub.get_heating_setpoint() == Catch::Approx(72.0f));
+
+    REQUIRE(hub.set_heating_setpoint(70.16f));  // 21.2 C
+    REQUIRE(hub.pending_write(0).second == 700);
+    REQUIRE(hub.get_heating_setpoint() == Catch::Approx(70.0f));
+  }
+
+  SECTION("cooling setpoint rounds instead of truncating") {
+    TestableHub hub;
+    drive_setup_thermostat(hub, 1, 300);
+    REQUIRE(hub.set_cooling_setpoint(74.6f));  // 23.7 C
+    REQUIRE(hub.pending_write(0).first == registers::COOLING_SETPOINT_WRITE);
+    REQUIRE(hub.pending_write(0).second == 750);
+    REQUIRE(hub.get_cooling_setpoint() == Catch::Approx(75.0f));
+  }
+
+  SECTION("IZ2 zone setpoints round too") {
+    TestableHub hub;
+    set_millis(1000);
+    REQUIRE(hub.set_zone_heating_setpoint(1, 70.7f));
+    REQUIRE(hub.pending_write(0).first ==
+            registers::IZ2_HEAT_SP_WRITE_BASE);
+    REQUIRE(hub.pending_write(0).second == 710);
+    // Optimistic cache holds the rounded value, so the climate UI does not
+    // flick back to the pre-write value once the cooldown ends.
+    REQUIRE(hub.get_zone_data(1).heating_setpoint == Catch::Approx(71.0f));
+
+    REQUIRE(hub.set_zone_cooling_setpoint(1, 74.6f));
+    REQUIRE(hub.pending_write(1).first ==
+            registers::IZ2_COOL_SP_WRITE_BASE);
+    REQUIRE(hub.pending_write(1).second == 750);
+    REQUIRE(hub.get_zone_data(1).cooling_setpoint == Catch::Approx(75.0f));
+  }
+
+  SECTION("NAN setpoints are rejected without queueing a write") {
+    TestableHub hub;
+    drive_setup_thermostat(hub, 1, 300);
+    REQUIRE(hub.has_awl_thermostat_controls());
+    REQUIRE(hub.pending_writes() == 0);
+
+    REQUIRE_FALSE(hub.set_heating_setpoint(NAN));
+    REQUIRE_FALSE(hub.set_cooling_setpoint(NAN));
+    REQUIRE(hub.pending_writes() == 0);
+    REQUIRE(std::isnan(hub.get_heating_setpoint()));
+    REQUIRE(std::isnan(hub.get_cooling_setpoint()));
+
+    REQUIRE_FALSE(hub.set_zone_heating_setpoint(1, NAN));
+    REQUIRE_FALSE(hub.set_zone_cooling_setpoint(1, NAN));
+    REQUIRE(hub.pending_writes() == 0);
+    REQUIRE(std::isnan(hub.get_zone_data(1).heating_setpoint));
+    REQUIRE(std::isnan(hub.get_zone_data(1).cooling_setpoint));
   }
 }
