@@ -2,9 +2,9 @@
 
 ## Prerequisites
 
-- **C++ compiler** with C++17 support (g++ or clang++)
-- **Python 3.10+** with pip
-- **ESPHome** (`pip install esphome`)
+- **C++ compiler** with C++20 support (g++ or clang++)
+- **Python 3.12+** with pip (ESPHome 2026.7+ dropped 3.11)
+- **ESPHome** (`pip install esphome`, or `pip install --pre esphome` for beta)
 
 ## Repository Structure
 
