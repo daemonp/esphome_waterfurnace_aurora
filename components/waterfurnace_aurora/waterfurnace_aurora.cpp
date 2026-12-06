@@ -2145,6 +2145,14 @@ void WaterFurnaceAurora::process_pending_writes_() {
 // Control Methods (queue writes, return true for success)
 // ============================================================================
 
+/// Encode a Fahrenheit setpoint for the AWL thermostat, which stores whole
+/// degrees F and truncates any tenths sent to it. Rounding first keeps Celsius
+/// requests on the nearest whole degree instead of always the one below
+/// (e.g. 21.5 C = 70.7 F -> 71 F rather than 70 F).
+static uint16_t setpoint_tenths_whole_f(float temp_f) {
+  return static_cast<uint16_t>(std::lround(temp_f)) * 10;
+}
+
 bool WaterFurnaceAurora::set_heating_setpoint(float temp) {
   if (!this->awl_thermostat()) {
     ESP_LOGW(TAG,
@@ -2157,9 +2165,11 @@ bool WaterFurnaceAurora::set_heating_setpoint(float temp) {
     ESP_LOGW(TAG, "Heating setpoint %.1f out of range (40-90)", temp);
     return false;
   }
-  uint16_t value = static_cast<uint16_t>(temp * 10);
+  uint16_t value = setpoint_tenths_whole_f(temp);
   this->write_register(registers::HEATING_SETPOINT_WRITE, value);
-  this->heating_setpoint_ = temp;  // Optimistic update — prevents stale read-back during cooldown
+  // Optimistic update uses the rounded value the thermostat will actually hold,
+  // so the UI does not flick back when the write cooldown ends.
+  this->heating_setpoint_ = value / 10.0f;
   this->last_setpoint_write_ = millis();
   return true;
 }
@@ -2176,9 +2186,10 @@ bool WaterFurnaceAurora::set_cooling_setpoint(float temp) {
     ESP_LOGW(TAG, "Cooling setpoint %.1f out of range (54-99)", temp);
     return false;
   }
-  uint16_t value = static_cast<uint16_t>(temp * 10);
+  uint16_t value = setpoint_tenths_whole_f(temp);
   this->write_register(registers::COOLING_SETPOINT_WRITE, value);
-  this->cooling_setpoint_ = temp;  // Optimistic update — prevents stale read-back during cooldown
+  // Optimistic update uses the rounded value the thermostat will actually hold.
+  this->cooling_setpoint_ = value / 10.0f;
   this->last_setpoint_write_ = millis();
   return true;
 }
@@ -2502,7 +2513,7 @@ bool WaterFurnaceAurora::set_zone_heating_setpoint(uint8_t zone_number, float te
   if (!this->validate_zone_number(zone_number)) return false;
   if (temp < 40.0f || temp > 90.0f) { ESP_LOGW(TAG, "Zone heating SP out of range"); return false; }
   uint16_t reg = registers::IZ2_HEAT_SP_WRITE_BASE + ((zone_number - 1) * 9);
-  this->write_register(reg, static_cast<uint16_t>(temp * 10));
+  this->write_register(reg, setpoint_tenths_whole_f(temp));
   this->last_setpoint_write_ = millis();
   return true;
 }
@@ -2511,7 +2522,7 @@ bool WaterFurnaceAurora::set_zone_cooling_setpoint(uint8_t zone_number, float te
   if (!this->validate_zone_number(zone_number)) return false;
   if (temp < 54.0f || temp > 99.0f) { ESP_LOGW(TAG, "Zone cooling SP out of range"); return false; }
   uint16_t reg = registers::IZ2_COOL_SP_WRITE_BASE + ((zone_number - 1) * 9);
-  this->write_register(reg, static_cast<uint16_t>(temp * 10));
+  this->write_register(reg, setpoint_tenths_whole_f(temp));
   this->last_setpoint_write_ = millis();
   return true;
 }
