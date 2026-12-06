@@ -370,6 +370,30 @@ class WaterFurnaceAurora : public PollingComponent, public uart::UARTDevice
   bool get_humidifier_auto() const { return this->humidifier_auto_; }
   bool get_dehumidifier_auto() const { return this->dehumidifier_auto_; }
   bool awl_communicating() const { return this->awl_thermostat() || this->awl_iz2(); }
+  bool has_thermostat() const { return this->has_thermostat_; }
+  /// True when system-wide (non-IZ2) AWL thermostat setpoint/mode/fan regs are valid.
+  bool has_awl_thermostat_controls() const { return this->awl_thermostat(); }
+  /// Gem: awl_communicating && (humidifier || dehumidifier || VS drive).
+  bool has_humidistat_targets() const {
+    return this->awl_communicating() &&
+           (this->has_humidifier_ || this->has_dehumidifier_ || this->has_vs_drive_);
+  }
+  /// Humidistat target byte sanity. An absent humidistat / unpopulated register
+  /// reads as 0x00 or 0xFF (255), which must never be published as a percent.
+  /// Ranges match the number entity schema and the gem's writable limits.
+  static bool is_valid_humidification_target(uint8_t percent) {
+    return percent >= 15 && percent <= 50;
+  }
+  static bool is_valid_dehumidification_target(uint8_t percent) {
+    return percent >= 35 && percent <= 65;
+  }
+  /// Validated humidistat targets from the register cache, NAN when unavailable.
+  /// Used by the number entities and the climate humidity slider.
+  float get_humidification_target() const;
+  float get_dehumidification_target() const;
+  /// Ambient if AWL thermostat controls else entering-air cache (may be NAN).
+  float get_climate_current_temperature_f() const;
+  float get_entering_air_temperature() const { return this->entering_air_temp_; }
   bool has_humidifier() const { return this->has_humidifier_; }
   bool has_dehumidifier() const { return this->has_dehumidifier_; }
   const DipSwitchSettings &get_dip_switches() const { return this->dip_switches_; }
@@ -426,6 +450,9 @@ class WaterFurnaceAurora : public PollingComponent, public uart::UARTDevice
   const IZ2ZoneData& get_zone_data(uint8_t zone_number) const;
 
  protected:
+  /// Read register used for the packed humidistat targets (system vs IZ2).
+  uint16_t humidistat_target_register_() const;
+
   // --- State machine operations ---
   void transition_(State new_state);
   /// Common send logic — clear RX, DE/RE TX, write+flush, DE/RE RX, WAITING_RESPONSE.
@@ -512,7 +539,10 @@ class WaterFurnaceAurora : public PollingComponent, public uart::UARTDevice
   
   // AWL version helpers
   bool awl_axb() const { return this->has_axb_ && this->axb_version_ >= 2.0f; }
-  bool awl_thermostat() const { return this->thermostat_version_ >= 3.0f; }
+  // Match gem: thermostat? && version >= 3.0 (reg 800 != 3, reg 801 / 100)
+  bool awl_thermostat() const {
+    return this->has_thermostat_ && this->thermostat_version_ >= 3.0f;
+  }
   bool awl_iz2() const { return this->has_iz2_ && this->iz2_version_ >= 2.0f; }
   bool is_ecm_blower() const { return this->blower_type_ == BlowerType::ECM_208 || this->blower_type_ == BlowerType::ECM_265; }
   bool is_vs_pump() const { return this->pump_type_ == PumpType::VS_PUMP || this->pump_type_ == PumpType::VS_PUMP_26_99 || this->pump_type_ == PumpType::VS_PUMP_UPS26_99; }
@@ -691,6 +721,7 @@ class WaterFurnaceAurora : public PollingComponent, public uart::UARTDevice
   
   // --- Heat pump state ---
   float ambient_temp_{NAN};
+  float entering_air_temp_{NAN};  // Cache for climate current-temp fallback
   float heating_setpoint_{NAN};
   float cooling_setpoint_{NAN};
   float dhw_temp_{NAN};
@@ -704,6 +735,7 @@ class WaterFurnaceAurora : public PollingComponent, public uart::UARTDevice
   bool locked_out_{false};
   bool has_axb_{false};
   bool has_vs_drive_{false};
+  bool has_thermostat_{false};
   bool has_iz2_{false};
   uint8_t num_iz2_zones_{0};
   bool active_dehumidify_{false};

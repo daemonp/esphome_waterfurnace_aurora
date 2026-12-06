@@ -148,22 +148,17 @@ inline bool route_humidity_write(WaterFurnaceAurora *hub, climate::ClimateMode m
 
 /// Read the mode-appropriate humidistat target from the register cache.
 /// Returns the target value (humidification for heat modes, dehumidification for cool),
-/// or NAN if the register is not cached.
+/// or NAN if targets are unavailable or the packed byte is unpopulated/out of range.
 inline float read_mode_humidity_target(WaterFurnaceAurora *hub, climate::ClimateMode mode) {
-  uint16_t target_reg = (hub->has_iz2() && hub->awl_communicating())
-                            ? registers::IZ2_HUMIDISTAT_TARGETS
-                            : registers::HUMIDISTAT_TARGETS;
-  float raw = hub->get_cached_register(target_reg);
-  if (std::isnan(raw)) return NAN;
+  if (hub == nullptr) return NAN;
 
-  uint16_t packed = static_cast<uint16_t>(raw);
   switch (mode) {
     case climate::CLIMATE_MODE_COOL:
-      return static_cast<float>(packed & 0xFF);          // Low byte: dehumidification
+      return hub->get_dehumidification_target();
     case climate::CLIMATE_MODE_HEAT:
     case climate::CLIMATE_MODE_HEAT_COOL:
     default:
-      return static_cast<float>((packed >> 8) & 0xFF);   // High byte: humidification
+      return hub->get_humidification_target();
   }
 }
 
