@@ -104,22 +104,14 @@ void AuroraNumber::update_state_() {
       break;
     case AuroraNumberType::HUMIDIFICATION_TARGET:
       // Read from humidistat targets register (high byte).
-      // IZ2 systems use a different read register than non-IZ2.
-      {
-        uint16_t reg = (this->parent_->has_iz2()) ? registers::IZ2_HUMIDISTAT_TARGETS
-                                                   : registers::HUMIDISTAT_TARGETS;
-        float raw = this->parent_->get_cached_register(reg);
-        if (!std::isnan(raw)) value = static_cast<float>((static_cast<uint16_t>(raw) >> 8) & 0xFF);
-      }
+      // IZ2 systems use a different read register than non-IZ2 (same selection
+      // as the hub's poll list). Skip entirely when targets are not available so
+      // an unpopulated 0xFF (255 %) or stale cache value is never published.
+      value = this->parent_->get_humidification_target();
       break;
     case AuroraNumberType::DEHUMIDIFICATION_TARGET:
       // Read from humidistat targets register (low byte)
-      {
-        uint16_t reg = (this->parent_->has_iz2()) ? registers::IZ2_HUMIDISTAT_TARGETS
-                                                   : registers::HUMIDISTAT_TARGETS;
-        float raw = this->parent_->get_cached_register(reg);
-        if (!std::isnan(raw)) value = static_cast<float>(static_cast<uint16_t>(raw) & 0xFF);
-      }
+      value = this->parent_->get_dehumidification_target();
       break;
     case AuroraNumberType::LINE_VOLTAGE_SETTING:
       value = this->parent_->get_cached_register(registers::LINE_VOLTAGE_SETTING);

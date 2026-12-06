@@ -1,5 +1,6 @@
 #include "catch_amalgamated.hpp"
 #include "waterfurnace_aurora.h"
+#include "number/aurora_number.h"
 #include <set>
 
 using namespace esphome;
@@ -15,6 +16,12 @@ struct TestableHub : public WaterFurnaceAurora {
   bool get_dealer_info_read() const { return this->dealer_info_read_; }
   size_t get_response_frame_len() const { return this->response_frame_len_; }
   size_t pending_writes() const { return this->pending_writes_len_; }
+  void inject_register(uint16_t addr, uint16_t value) {
+    reg_insert(this->register_cache_, addr, value);
+  }
+  void publish_humidity(const RegisterMap &regs) {
+    this->publish_humidity_control_sensors_(regs);
+  }
 };
 
 // Helper kept for call-site readability after a send.
@@ -1881,4 +1888,139 @@ TEST_CASE("Humidistat targets not polled without has_humidistat_targets", "[hub]
     hub.loop();
   }
   REQUIRE(saw_medium_without_humidistat);
+}
+
+TEST_CASE("Humidistat target getters reject unpopulated and out-of-range bytes",
+          "[hub][awl][humidistat]") {
+  TestableHub hub;
+  set_millis(0);
+  drive_setup_thermostat(hub, 1, 300, true);  // AWL thermostat + humidifier
+  REQUIRE(hub.has_humidistat_targets());
+
+  SECTION("0xFFFF (both bytes 0xFF / 255) is no value") {
+    // Water-to-water + AXB + no humidistat reports this even though the
+    // register is polled (VS drive / IZ2 present).
+    hub.inject_register(registers::HUMIDISTAT_TARGETS, 0xFFFF);
+    REQUIRE(std::isnan(hub.get_humidification_target()));
+    REQUIRE(std::isnan(hub.get_dehumidification_target()));
+  }
+
+  SECTION("0x00 bytes are no value") {
+    hub.inject_register(registers::HUMIDISTAT_TARGETS, 0x0000);
+    REQUIRE(std::isnan(hub.get_humidification_target()));
+    REQUIRE(std::isnan(hub.get_dehumidification_target()));
+  }
+
+  SECTION("valid packed targets decode high and low bytes") {
+    hub.inject_register(registers::HUMIDISTAT_TARGETS, (40 << 8) | 50);
+    REQUIRE(hub.get_humidification_target() == Catch::Approx(40.0f));
+    REQUIRE(hub.get_dehumidification_target() == Catch::Approx(50.0f));
+  }
+
+  SECTION("one bad byte does not hide the other") {
+    hub.inject_register(registers::HUMIDISTAT_TARGETS, (51 << 8) | 55);
+    REQUIRE(std::isnan(hub.get_humidification_target()));  // 51 > 50
+    REQUIRE(hub.get_dehumidification_target() == Catch::Approx(55.0f));
+  }
+
+  SECTION("raw register ignored without humidistat capability") {
+    TestableHub dry;
+    set_millis(0);
+    drive_setup_thermostat(dry, COMPONENT_NOT_INSTALLED, 0, false);
+    REQUIRE_FALSE(dry.has_humidistat_targets());
+    dry.inject_register(registers::HUMIDISTAT_TARGETS, (40 << 8) | 50);
+    REQUIRE(std::isnan(dry.get_humidification_target()));
+    REQUIRE(std::isnan(dry.get_dehumidification_target()));
+  }
+}
+
+TEST_CASE("Humidistat publish skips unpopulated 0xFF", "[hub][awl][publish]") {
+  TestableHub hub;
+  sensor::Sensor hum;
+  sensor::Sensor dehum;
+  hub.set_humidification_target_sensor(&hum);
+  hub.set_dehumidification_target_sensor(&dehum);
+
+  set_millis(0);
+  drive_setup_thermostat(hub, 1, 300, true);
+  REQUIRE(hub.has_humidistat_targets());
+
+  RegisterMap regs;
+  reg_insert(regs, registers::HUMIDISTAT_TARGETS, 0xFFFF);
+  hub.publish_humidity(regs);
+  REQUIRE_FALSE(hum.has_state_);
+  REQUIRE_FALSE(dehum.has_state_);
+
+  regs.clear();
+  reg_insert(regs, registers::HUMIDISTAT_TARGETS, (40 << 8) | 50);
+  hub.publish_humidity(regs);
+  REQUIRE(hum.has_state_);
+  REQUIRE(hum.state == Catch::Approx(40.0f));
+  REQUIRE(dehum.has_state_);
+  REQUIRE(dehum.state == Catch::Approx(50.0f));
+}
+
+// AuroraNumber entity: the reported "Humidification Setpoint"/"Dehumidification
+// Setpoint" entities must never publish an unpopulated 0xFF (255 %) byte.
+struct TestableNumber : public AuroraNumber {
+  void update_now() { this->update_state_(); }
+  void control_now(float value) { this->control(value); }
+};
+
+TEST_CASE("Number entity rejects 255 % humidistat targets", "[number][humidistat]") {
+  set_millis(0);
+
+  SECTION("unpopulated 0xFFFF publishes nothing") {
+    TestableHub hub;
+    drive_setup_thermostat(hub, 1, 300, true);  // AWL + humidifier
+    REQUIRE(hub.has_humidistat_targets());
+
+    TestableNumber hum;
+    hum.set_parent(&hub);
+    hum.set_type(AuroraNumberType::HUMIDIFICATION_TARGET);
+    hum.setup();
+    TestableNumber dehum;
+    dehum.set_parent(&hub);
+    dehum.set_type(AuroraNumberType::DEHUMIDIFICATION_TARGET);
+    dehum.setup();
+
+    hub.inject_register(registers::HUMIDISTAT_TARGETS, 0xFFFF);
+    hum.update_now();
+    dehum.update_now();
+    REQUIRE_FALSE(hum.has_state_);
+    REQUIRE_FALSE(dehum.has_state_);
+
+    hub.inject_register(registers::HUMIDISTAT_TARGETS, (40 << 8) | 50);
+    hum.update_now();
+    dehum.update_now();
+    REQUIRE(hum.state == Catch::Approx(40.0f));
+    REQUIRE(dehum.state == Catch::Approx(50.0f));
+
+    // Back to 0xFF: the last valid value stays, 255 is never published.
+    hub.inject_register(registers::HUMIDISTAT_TARGETS, 0xFFFF);
+    hum.update_now();
+    dehum.update_now();
+    REQUIRE(hum.state == Catch::Approx(40.0f));
+    REQUIRE(dehum.state == Catch::Approx(50.0f));
+    REQUIRE(hum.publish_count_ == 1);
+    REQUIRE(dehum.publish_count_ == 1);
+  }
+
+  SECTION("no humidistat capability publishes nothing and rejects writes") {
+    TestableHub hub;
+    drive_setup_thermostat(hub, COMPONENT_NOT_INSTALLED, 0, false);  // AXB-only water-to-water
+    REQUIRE_FALSE(hub.has_humidistat_targets());
+
+    TestableNumber hum;
+    hum.set_parent(&hub);
+    hum.set_type(AuroraNumberType::HUMIDIFICATION_TARGET);
+    hum.setup();
+
+    hub.inject_register(registers::HUMIDISTAT_TARGETS, (40 << 8) | 50);
+    hum.update_now();
+    REQUIRE_FALSE(hum.has_state_);
+
+    hum.control_now(40.0f);
+    REQUIRE_FALSE(hum.has_state_);
+  }
 }

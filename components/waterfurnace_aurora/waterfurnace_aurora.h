@@ -378,6 +378,19 @@ class WaterFurnaceAurora : public PollingComponent, public uart::UARTDevice
     return this->awl_communicating() &&
            (this->has_humidifier_ || this->has_dehumidifier_ || this->has_vs_drive_);
   }
+  /// Humidistat target byte sanity. An absent humidistat / unpopulated register
+  /// reads as 0x00 or 0xFF (255), which must never be published as a percent.
+  /// Ranges match the number entity schema and the gem's writable limits.
+  static bool is_valid_humidification_target(uint8_t percent) {
+    return percent >= 15 && percent <= 50;
+  }
+  static bool is_valid_dehumidification_target(uint8_t percent) {
+    return percent >= 35 && percent <= 65;
+  }
+  /// Validated humidistat targets from the register cache, NAN when unavailable.
+  /// Used by the number entities and the climate humidity slider.
+  float get_humidification_target() const;
+  float get_dehumidification_target() const;
   /// Ambient if AWL thermostat controls else entering-air cache (may be NAN).
   float get_climate_current_temperature_f() const;
   float get_entering_air_temperature() const { return this->entering_air_temp_; }
@@ -437,6 +450,9 @@ class WaterFurnaceAurora : public PollingComponent, public uart::UARTDevice
   const IZ2ZoneData& get_zone_data(uint8_t zone_number) const;
 
  protected:
+  /// Read register used for the packed humidistat targets (system vs IZ2).
+  uint16_t humidistat_target_register_() const;
+
   // --- State machine operations ---
   void transition_(State new_state);
   /// Common send logic — clear RX, DE/RE TX, write+flush, DE/RE RX, WAITING_RESPONSE.

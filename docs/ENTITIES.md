@@ -267,6 +267,8 @@ The component also exposes each humidistat control as a standalone entity. These
 
 Both the climate slider and the individual entities write through the same hub methods, so they stay in sync automatically.
 
+Targets are only exposed when the hub reports `has_humidistat_targets()` (AWL communicating **and** a humidifier, dehumidifier, or VS drive). Raw bytes of `0x00` or `0xFF` (which shows up as **255 %** on units with no humidistat) and values outside the hardware ranges are treated as "no value": nothing is published, the entities stay unknown, and writes are rejected. This also covers water-to-water units with AXB and no humidistat, where the packed register reads `0xFFFF`.
+
 **IZ2 register differences**: IZ2 systems read targets from register 31110 and write to 21115 (separate read/write addresses). Non-IZ2 systems use register 12310 for both. The component handles this transparently.
 
 ### Template Humidifier Cards (Optional)

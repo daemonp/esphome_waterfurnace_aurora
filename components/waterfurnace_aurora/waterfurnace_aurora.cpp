@@ -871,6 +871,31 @@ float WaterFurnaceAurora::get_climate_current_temperature_f() const {
   return NAN;
 }
 
+uint16_t WaterFurnaceAurora::humidistat_target_register_() const {
+  return (this->has_iz2_ && this->awl_communicating()) ? registers::IZ2_HUMIDISTAT_TARGETS
+                                                       : registers::HUMIDISTAT_TARGETS;
+}
+
+float WaterFurnaceAurora::get_humidification_target() const {
+  if (!this->has_humidistat_targets())
+    return NAN;
+  const uint16_t *val = reg_find(this->register_cache_, this->humidistat_target_register_());
+  if (val == nullptr)
+    return NAN;
+  uint8_t percent = static_cast<uint8_t>((*val >> 8) & 0xFF);
+  return is_valid_humidification_target(percent) ? static_cast<float>(percent) : NAN;
+}
+
+float WaterFurnaceAurora::get_dehumidification_target() const {
+  if (!this->has_humidistat_targets())
+    return NAN;
+  const uint16_t *val = reg_find(this->register_cache_, this->humidistat_target_register_());
+  if (val == nullptr)
+    return NAN;
+  uint8_t percent = static_cast<uint8_t>(*val & 0xFF);
+  return is_valid_dehumidification_target(percent) ? static_cast<float>(percent) : NAN;
+}
+
 // ============================================================================
 // Polling (non-blocking)
 // ============================================================================
@@ -2002,12 +2027,10 @@ void WaterFurnaceAurora::publish_humidity_control_sensors_(const RegisterMap &re
       if (val_targets) {
         uint8_t hum_b = static_cast<uint8_t>((*val_targets >> 8) & 0xFF);
         uint8_t dehum_b = static_cast<uint8_t>(*val_targets & 0xFF);
-        float hum_target = (hum_b == 0 || hum_b == 0xFF || hum_b < 15 || hum_b > 50)
-                               ? NAN
-                               : static_cast<float>(hum_b);
-        float dehum_target = (dehum_b == 0 || dehum_b == 0xFF || dehum_b < 35 || dehum_b > 65)
-                                 ? NAN
-                                 : static_cast<float>(dehum_b);
+        float hum_target =
+            is_valid_humidification_target(hum_b) ? static_cast<float>(hum_b) : NAN;
+        float dehum_target =
+            is_valid_dehumidification_target(dehum_b) ? static_cast<float>(dehum_b) : NAN;
         if (!std::isnan(hum_target) &&
             sensor_value_changed_(this->humidification_target_sensor_, hum_target))
           this->humidification_target_sensor_->publish_state(hum_target);

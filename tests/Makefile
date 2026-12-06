@@ -60,12 +60,14 @@ test_registers: test_registers.cpp $(COMPONENT_DIR)/registers.cpp $(COMPONENT_DI
 	$(CXX) $(CXXFLAGS) $(LDFLAGS) -o $@ test_registers.cpp $(COMPONENT_DIR)/registers.cpp catch_amalgamated.o
 
 test_hub: test_hub.cpp mock_impl.cpp $(COMPONENT_DIR)/waterfurnace_aurora.cpp $(COMPONENT_DIR)/waterfurnace_aurora.h \
+          $(COMPONENT_DIR)/number/aurora_number.cpp $(COMPONENT_DIR)/number/aurora_number.h \
           $(COMPONENT_DIR)/protocol.cpp $(COMPONENT_DIR)/protocol.h \
           $(COMPONENT_DIR)/registers.cpp $(COMPONENT_DIR)/registers.h \
           $(MOCK_HEADERS) \
           catch_amalgamated.o
 	$(CXX) $(HUB_CXXFLAGS) $(LDFLAGS) -o $@ test_hub.cpp mock_impl.cpp \
 		$(COMPONENT_DIR)/waterfurnace_aurora.cpp \
+		$(COMPONENT_DIR)/number/aurora_number.cpp \
 		$(COMPONENT_DIR)/protocol.cpp \
 		$(COMPONENT_DIR)/registers.cpp \
 		catch_amalgamated.o
