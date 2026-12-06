@@ -71,8 +71,8 @@ class WaterFurnaceAurora : public PollingComponent, public uart::UARTDevice
   static constexpr uint32_t WRITE_COOLDOWN_MS = 7000;
   /// How long to wait before re-running hardware detection when the ABC
   /// answers with unpopulated (v0.00) values right after a power-up.
-  static constexpr uint32_t DETECT_RETRY_DELAY_MS = 30000;
-  static constexpr uint8_t MAX_DETECT_RETRIES = 5;
+  static constexpr uint32_t DETECT_RETRY_DELAY_MS = 15000;
+  static constexpr uint8_t MAX_DETECT_RETRIES = 10;
 
   WaterFurnaceAurora() = default;
 
@@ -369,7 +369,9 @@ class WaterFurnaceAurora : public PollingComponent, public uart::UARTDevice
   bool is_locked_out() const { return this->locked_out_; }
   bool is_setup_complete() const { return this->setup_complete_; }
   bool needs_redetect() const { return this->needs_redetect_; }
+  bool is_connected() const { return this->connected_; }
   uint8_t get_detect_retry_count() const { return this->detect_retry_count_; }
+  uint8_t get_setup_retry_count() const { return this->setup_retry_count_; }
   bool is_active_dehumidify() const { return this->active_dehumidify_; }
   float get_relative_humidity() const { return this->relative_humidity_; }
   bool get_humidifier_auto() const { return this->humidifier_auto_; }

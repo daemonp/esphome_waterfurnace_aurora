@@ -28,6 +28,7 @@ struct TestableHub : public WaterFurnaceAurora {
   bool detect_unready(const RegisterMap &regs) const {
     return this->detect_looks_unready_(regs);
   }
+  void set_setup_retry_count(uint8_t value) { this->setup_retry_count_ = value; }
   bool ecm_blower() const { return this->is_ecm_blower(); }
   bool vs_pump() const { return this->is_vs_pump(); }
   bool awl_axb_controls() const { return this->awl_axb(); }
@@ -2257,6 +2258,50 @@ TEST_CASE("detect_looks_unready_ flags installed boards at v0.00",
                                            {registers::THERMOSTAT_VERSION, 406},
                                            {registers::IZ2_INSTALLED, 3}})));
   }
+
+  SECTION("AXB unsupported (0xFFFF) with version 0.00 is plausible") {
+    REQUIRE_FALSE(hub.detect_unready(regs({{registers::AXB_INSTALLED, 0xFFFF},
+                                           {registers::AXB_VERSION, 0}})));
+  }
+
+  SECTION("thermostat unsupported (0xFFFF) with version 0.00 is plausible") {
+    REQUIRE_FALSE(hub.detect_unready(regs({{registers::THERMOSTAT_INSTALLED, 0xFFFF},
+                                           {registers::THERMOSTAT_VERSION, 0}})));
+  }
+}
+
+TEST_CASE("detect_looks_unready_ honours YAML overrides",
+          "[hub][setup][detect]") {
+  TestableHub hub;
+
+  auto regs = [](std::initializer_list<std::pair<uint16_t, uint16_t>> vals) {
+    RegisterMap m(vals.begin(), vals.end());
+    std::sort(m.begin(), m.end(),
+              [](const auto &a, const auto &b) { return a.first < b.first; });
+    return m;
+  };
+
+  SECTION("overridden AXB present at v0.00 is unready") {
+    hub.set_has_axb_override(true);
+    REQUIRE(hub.detect_unready(regs({{registers::AXB_VERSION, 0}})));
+    REQUIRE_FALSE(hub.detect_unready(regs({{registers::AXB_VERSION, 401}})));
+  }
+
+  SECTION("overridden AXB absent is plausible at v0.00") {
+    hub.set_has_axb_override(false);
+    REQUIRE_FALSE(hub.detect_unready(regs({{registers::AXB_VERSION, 0}})));
+  }
+
+  SECTION("overridden IZ2 present at v0.00 is unready") {
+    hub.set_has_iz2_override(true);
+    REQUIRE(hub.detect_unready(regs({{registers::IZ2_VERSION, 0}})));
+    REQUIRE_FALSE(hub.detect_unready(regs({{registers::IZ2_VERSION, 100}})));
+  }
+
+  SECTION("overridden IZ2 absent is plausible at v0.00") {
+    hub.set_has_iz2_override(false);
+    REQUIRE_FALSE(hub.detect_unready(regs({{registers::IZ2_VERSION, 0}})));
+  }
 }
 
 namespace {
@@ -2384,6 +2429,48 @@ TEST_CASE("Zeroed detect retries, then a later good detect replaces it",
   for (size_t i = 0; i < num; i++)
     polled.insert(static_cast<uint16_t>((tx[2 + i * 2] << 8) | tx[3 + i * 2]));
   REQUIRE(polled.count(registers::AMBIENT_TEMP) == 1);
+}
+
+TEST_CASE("Detect retries do not flap the connected sensor",
+          "[hub][setup][detect]") {
+  // Retry delay must stay well below the default connected timeout, otherwise
+  // loop() marks the hub disconnected just before each retry response arrives.
+  STATIC_REQUIRE(WaterFurnaceAurora::DETECT_RETRY_DELAY_MS <
+                 WaterFurnaceAurora::DEFAULT_CONNECTED_TIMEOUT_MS);
+
+  TestableHub hub;
+  set_millis(0);
+  auto addrs = start_detect_request(hub, 0);
+
+  complete_tx(hub, 50);
+  hub.mock_receive(make_response_42(zeroed_detect(addrs)));
+  set_millis(100);
+  hub.loop();
+  REQUIRE(hub.get_state() == State::ERROR_BACKOFF);
+  REQUIRE(hub.is_connected());
+
+  // Walk the whole backoff; connectivity must hold until the retry is sent.
+  for (uint32_t t = 100; t < 100 + WaterFurnaceAurora::DETECT_RETRY_DELAY_MS; t += 1000) {
+    set_millis(t);
+    hub.loop();
+    REQUIRE(hub.is_connected());
+  }
+}
+
+TEST_CASE("Detect response resets the setup retry counter",
+          "[hub][setup][detect]") {
+  TestableHub hub;
+  set_millis(0);
+  auto addrs = start_detect_request(hub, 0);
+  hub.set_setup_retry_count(5);  // MAX_SETUP_RETRIES
+
+  complete_tx(hub, 50);
+  hub.mock_receive(make_response_42(zeroed_detect(addrs)));
+  set_millis(100);
+  hub.loop();
+
+  REQUIRE(hub.get_state() == State::ERROR_BACKOFF);
+  REQUIRE(hub.get_setup_retry_count() == 0);
 }
 
 TEST_CASE("Detection accepts unready values after max retries",

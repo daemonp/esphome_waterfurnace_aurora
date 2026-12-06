@@ -403,7 +403,7 @@ void WaterFurnaceAurora::loop() {
     }
     
     case State::ERROR_BACKOFF:
-      if (now >= this->error_backoff_until_) {
+      if (static_cast<int32_t>(now - this->error_backoff_until_) >= 0) {
         // Determine where to resume
         if (!this->setup_complete_) {
           // Retry setup — go back to whichever setup step we were on
@@ -634,13 +634,19 @@ bool WaterFurnaceAurora::detect_looks_unready_(const RegisterMap &result) const 
   if (!this->axb_override_) {
     const uint16_t *axb = reg_find(result, registers::AXB_INSTALLED);
     if (axb != nullptr && *axb != COMPONENT_NOT_INSTALLED &&
-        version_is_zero(registers::AXB_VERSION))
+        *axb != COMPONENT_UNSUPPORTED && version_is_zero(registers::AXB_VERSION))
       return true;
+  } else if (this->has_axb_ && version_is_zero(registers::AXB_VERSION)) {
+    // Overridden AXB still wants a real version read: AXB_VERSION is requested
+    // even when AXB_INSTALLED is skipped, so an overridden install can be
+    // caught unready just like a detected one.
+    return true;
   }
 
   {
     const uint16_t *tstat = reg_find(result, registers::THERMOSTAT_INSTALLED);
     if (tstat != nullptr && *tstat != COMPONENT_NOT_INSTALLED &&
+        *tstat != COMPONENT_UNSUPPORTED &&
         version_is_zero(registers::THERMOSTAT_VERSION))
       return true;
   }
@@ -650,12 +656,19 @@ bool WaterFurnaceAurora::detect_looks_unready_(const RegisterMap &result) const 
     if (iz2 != nullptr && *iz2 != COMPONENT_NOT_INSTALLED &&
         *iz2 != COMPONENT_UNSUPPORTED && version_is_zero(registers::IZ2_VERSION))
       return true;
+  } else if (this->has_iz2_ && version_is_zero(registers::IZ2_VERSION)) {
+    return true;
   }
 
   return false;
 }
 
 void WaterFurnaceAurora::process_setup_detect_response_(const protocol::ParsedResponse &resp) {
+  // A valid detect response ends the setup timeout retry streak; mirrors
+  // process_setup_id_response_() so earlier timeouts cannot exhaust
+  // MAX_SETUP_RETRIES across detect retries.
+  this->setup_retry_count_ = 0;
+
   // Build a RegisterMap for easy lookup
   RegisterMap result;
   result.reserve(resp.registers.size());
@@ -677,7 +690,8 @@ void WaterFurnaceAurora::process_setup_detect_response_(const protocol::ParsedRe
       ESP_LOGW(TAG,
                "Hardware detection looks incomplete (installed board reports v0.00) "
                "— retry %d/%d in %lus",
-               this->detect_retry_count_, MAX_DETECT_RETRIES, DETECT_RETRY_DELAY_MS / 1000);
+               this->detect_retry_count_, MAX_DETECT_RETRIES,
+               static_cast<unsigned long>(DETECT_RETRY_DELAY_MS / 1000));
       this->error_backoff_until_ = millis() + DETECT_RETRY_DELAY_MS;
       this->transition_(State::ERROR_BACKOFF);
       return;
@@ -716,11 +730,16 @@ void WaterFurnaceAurora::process_setup_detect_response_(const protocol::ParsedRe
   }
   
   // IZ2 zone count
-  if (!this->iz2_zones_override_ && this->has_iz2_) {
-    const uint16_t *val = reg_find(result, registers::IZ2_NUM_ZONES);
-    if (val) {
-      this->num_iz2_zones_ = std::min(static_cast<uint8_t>(*val), static_cast<uint8_t>(MAX_IZ2_ZONES));
-      ESP_LOGD(TAG, "IZ2 zones: %d", this->num_iz2_zones_);
+  if (!this->iz2_zones_override_) {
+    if (this->has_iz2_) {
+      const uint16_t *val = reg_find(result, registers::IZ2_NUM_ZONES);
+      if (val) {
+        this->num_iz2_zones_ = std::min(static_cast<uint8_t>(*val), static_cast<uint8_t>(MAX_IZ2_ZONES));
+        ESP_LOGD(TAG, "IZ2 zones: %d", this->num_iz2_zones_);
+      }
+    } else {
+      // A re-detect that finds no IZ2 must not keep zones from an earlier one.
+      this->num_iz2_zones_ = 0;
     }
   }
   
@@ -791,6 +810,9 @@ void WaterFurnaceAurora::process_setup_detect_response_(const protocol::ParsedRe
   // Humidifier: ABC DIP switch accessory_relay == HUMIDIFIER
   // Dehumidifier: AXB present AND AXB inputs accessory_relay2 == DEHUMIDIFIER
   this->has_humidifier_ = (this->dip_switches_.accessory_relay == AccessoryRelay::HUMIDIFIER);
+  // Reset before re-reading: a re-detect without AXB must not keep a stale
+  // dehumidifier from an earlier detect.
+  this->has_dehumidifier_ = false;
   if (this->has_axb_) {
     const uint16_t *val_axb_in = reg_find(result, registers::AXB_INPUTS);
     if (val_axb_in) {
@@ -816,8 +838,11 @@ void WaterFurnaceAurora::process_setup_detect_response_(const protocol::ParsedRe
       ESP_LOGD(TAG, "ABC Program: '%s'", program.c_str());
       vs_detected_from_program = (program.find("VSP") != std::string::npos ||
                                    program.find("SPLVS") != std::string::npos);
+      // Assign rather than only set: a re-detect that no longer reports a VS
+      // program must not keep a stale has_vs_drive_ from an earlier detect.
+      this->has_vs_drive_ = vs_detected_from_program;
       if (vs_detected_from_program) {
-        this->has_vs_drive_ = true;
+        ESP_LOGD(TAG, "VS drive detected from ABC program");
       }
     }
   }
