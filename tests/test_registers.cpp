@@ -35,6 +35,16 @@ TEST_CASE("to_signed_tenths", "[registers][conversion]") {
   SECTION("sentinel 999.9 -> NAN") {
     REQUIRE(std::isnan(to_signed_tenths(0x270F)));
   }
+
+  SECTION("unpopulated register 0x7FFF -> NAN") {
+    // FP2 on water-to-water units with no air coil reads 0x7FFF; it used to
+    // publish as 3276.7 F.
+    REQUIRE(std::isnan(to_signed_tenths(0x7FFF)));
+  }
+
+  SECTION("unpopulated register 0x8000 -> NAN") {
+    REQUIRE(std::isnan(to_signed_tenths(0x8000)));
+  }
 }
 
 // ============================================================================
