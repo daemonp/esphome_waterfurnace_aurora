@@ -45,9 +45,9 @@ component uses, and why each one is safe:
 
 - 2026.12 `[number] Keep number ranges in flash instead of a RAM copy per number`
   (#23002): saves a little RAM per number entity (11 configured here).
-- 2026.11/2026.12 API work batches entity state updates and removes unused
-  fields; less work per update cycle with the ~100 entities this component
-  publishes.
+- 2026.11/2026.12 API work consolidates entity state updates and message
+  encoding (#23482, #23487); less per-update overhead with the ~100 entities
+  this component publishes.
 - 2026.2/2026.3 ESP32 build-size reductions (Arduino build, PROGMEM strings)
   leave more flash headroom on 4 MB boards.
 - 2026.11 optional boot-log buffer replayed over the API can help diagnose
