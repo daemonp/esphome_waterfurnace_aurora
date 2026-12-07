@@ -96,6 +96,7 @@ waterfurnace_aurora:
   # has_axb: true        # Force AXB accessory board detection
   # has_vs_drive: true   # Force VS drive detection (5/7-Series)
   # has_iz2: true        # Force IntelliZone 2 detection
+  # has_awl_thermostat: true  # Force thermostat registers (502/745/746/12006) valid
   # num_iz2_zones: 3     # Force IZ2 zone count (1-6)
 
 # =============================================================================

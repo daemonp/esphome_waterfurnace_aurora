@@ -1885,6 +1885,50 @@ TEST_CASE("Non-AWL publish ignores garbage setpoints; EAT climate fallback", "[h
   REQUIRE_FALSE(cool_sp.has_state_);
 }
 
+TEST_CASE("has_awl_thermostat override enables thermostat registers", "[hub][awl][override]") {
+  SECTION("override forces controls on a thermostat below v3.0") {
+    TestableHub hub;
+    hub.set_awl_thermostat_override(true);
+    set_millis(0);
+    drive_setup_thermostat(hub, 0, 200);  // installed, v2.00
+    REQUIRE(hub.is_setup_complete());
+    REQUIRE(hub.has_awl_thermostat_controls());
+
+    // Thermostat registers are polled again.
+    set_millis(200);
+    hub.update();
+    auto tx = hub.mock_get_transmitted();
+    REQUIRE(tx.size() > 0);
+    std::set<uint16_t> addrs;
+    size_t num_regs = (tx.size() - 4) / 2;
+    for (size_t i = 0; i < num_regs; i++)
+      addrs.insert(static_cast<uint16_t>((tx[2 + i * 2] << 8) | tx[3 + i * 2]));
+    REQUIRE(addrs.count(registers::AMBIENT_TEMP) == 1);
+    REQUIRE(addrs.count(registers::HEATING_SETPOINT) == 1);
+    REQUIRE(addrs.count(registers::COOLING_SETPOINT) == 1);
+    REQUIRE(addrs.count(registers::HEATING_MODE_READ) == 1);
+    REQUIRE(addrs.count(registers::FAN_CONFIG) == 1);
+
+    // Writes are accepted and queued.
+    REQUIRE(hub.set_heating_setpoint(70.0f));
+    REQUIRE(hub.pending_write(0).first == registers::HEATING_SETPOINT_WRITE);
+    REQUIRE(hub.set_cooling_setpoint(74.0f));
+    REQUIRE(hub.set_hvac_mode(HeatingMode::HEAT));
+    REQUIRE(hub.get_hvac_mode() == HeatingMode::HEAT);
+  }
+
+  SECTION("without override a v2.00 thermostat stays status-only") {
+    TestableHub hub;
+    set_millis(0);
+    drive_setup_thermostat(hub, 0, 200);
+    REQUIRE(hub.is_setup_complete());
+    REQUIRE_FALSE(hub.has_awl_thermostat_controls());
+    REQUIRE_FALSE(hub.set_heating_setpoint(70.0f));
+    REQUIRE_FALSE(hub.set_hvac_mode(HeatingMode::HEAT));
+    REQUIRE(hub.pending_writes() == 0);
+  }
+}
+
 TEST_CASE("AWL publish accepts valid setpoints and rejects out-of-range", "[hub][awl][publish]") {
   WaterFurnaceAurora hub;
   set_millis(0);
@@ -2301,6 +2345,12 @@ TEST_CASE("detect_looks_unready_ honours YAML overrides",
   SECTION("overridden IZ2 absent is plausible at v0.00") {
     hub.set_has_iz2_override(false);
     REQUIRE_FALSE(hub.detect_unready(regs({{registers::IZ2_VERSION, 0}})));
+  }
+
+  SECTION("overridden AWL thermostat at v0.00 is plausible") {
+    hub.set_awl_thermostat_override(true);
+    REQUIRE_FALSE(hub.detect_unready(regs({{registers::THERMOSTAT_INSTALLED, 0},
+                                           {registers::THERMOSTAT_VERSION, 0}})));
   }
 }
 

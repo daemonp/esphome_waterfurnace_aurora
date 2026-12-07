@@ -93,6 +93,7 @@ class WaterFurnaceAurora : public PollingComponent, public uart::UARTDevice
   void set_has_vs_drive_override(bool value) { this->has_vs_drive_ = value; this->vs_drive_override_ = true; }
   void set_has_iz2_override(bool value) { this->has_iz2_ = value; this->iz2_override_ = true; }
   void set_num_iz2_zones_override(uint8_t value) { this->num_iz2_zones_ = value; this->iz2_zones_override_ = true; }
+  void set_awl_thermostat_override(bool value) { this->awl_thermostat_override_ = value; }
   void set_water_temps_swapped(bool value) { this->water_temps_swapped_ = value; }
 
   // Connected sensor
@@ -547,8 +548,11 @@ class WaterFurnaceAurora : public PollingComponent, public uart::UARTDevice
   // AWL version helpers
   bool awl_axb() const { return this->has_axb_ && this->axb_version_ >= 2.0f; }
   // Match gem: thermostat? && version >= 3.0 (reg 800 != 3, reg 801 / 100)
+  // `has_awl_thermostat: true` forces this for units whose thermostat reports an
+  // older/unknown version but whose 502/745/746/12006 registers are valid.
   bool awl_thermostat() const {
-    return this->has_thermostat_ && this->thermostat_version_ >= 3.0f;
+    return this->awl_thermostat_override_ ||
+           (this->has_thermostat_ && this->thermostat_version_ >= 3.0f);
   }
   bool awl_iz2() const { return this->has_iz2_ && this->iz2_version_ >= 2.0f; }
   bool is_ecm_blower() const { return this->blower_type_ == BlowerType::ECM_208 || this->blower_type_ == BlowerType::ECM_265; }
@@ -666,6 +670,7 @@ class WaterFurnaceAurora : public PollingComponent, public uart::UARTDevice
   bool axb_override_{false};
   bool vs_drive_override_{false};
   bool iz2_override_{false};
+  bool awl_thermostat_override_{false};  ///< Force thermostat registers valid (has_awl_thermostat)
   bool iz2_zones_override_{false};
   bool water_temps_swapped_{false};  ///< Physical EWT/LWT thermistors on wrong pipes
   

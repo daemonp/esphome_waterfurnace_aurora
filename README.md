@@ -127,6 +127,7 @@ The component automatically detects installed hardware at startup:
 - **Energy Monitor Level**: register 412 (None, Compressor Monitor, Energy Monitor); gates refrigeration and energy registers
 - **Pump Type**: register 413 (Open Loop, FC1, FC2, VS Pump, etc.); gates modulating loop-output registers 321–325 for VS pump **and** Open Loop (shared 0–10V / control-valve path). Fixed-speed types (FC1/FC2) are excluded.
 - **AWL Versions**: thermostat (register 801), AXB (register 807), IZ2 (register 813); gates register selection
+- **Thermostat registers**: ambient (502), heating/cooling setpoints (745/746) and mode (12006) are read and writeable only when the thermostat reports installed with version 3.0 or newer. Some HydroStat water-to-water installs report an older or unreadable version while those registers still hold the tank temperature and setpoints; set `has_awl_thermostat: true` to treat them as valid.
 
 Sensors that depend on hardware not present show as "Unknown" in Home Assistant. If auto-detection fails, you can add manual overrides to your YAML. These merge with the package configuration (you do not need to redefine the base component):
 
@@ -138,6 +139,7 @@ waterfurnace_aurora:
   has_axb: true
   has_vs_drive: true
   has_iz2: true
+  has_awl_thermostat: true   # thermostat registers valid despite an old/unknown version
   num_iz2_zones: 3
 ```
 
