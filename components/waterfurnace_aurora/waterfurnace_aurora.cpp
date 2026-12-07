@@ -469,10 +469,11 @@ void WaterFurnaceAurora::dump_config() {
     ESP_LOGCONFIG(TAG, "  IZ2 Zones: %d%s", this->num_iz2_zones_,
                   this->iz2_zones_override_ ? " (override)" : "");
   }
-  ESP_LOGCONFIG(TAG, "  Tstat: v%.2f installed=%s awl_thermostat=%s",
+  ESP_LOGCONFIG(TAG, "  Tstat: v%.2f installed=%s awl_thermostat=%s%s",
                 this->thermostat_version_,
                 this->has_thermostat_ ? "yes" : "no",
-                this->awl_thermostat() ? "yes" : "no");
+                this->awl_thermostat() ? "yes" : "no",
+                this->awl_thermostat_override_ ? " (override)" : "");
   ESP_LOGCONFIG(TAG, "  AWL communicating: %s (thermostat=%s iz2=%s)",
                 this->awl_communicating() ? "yes" : "no",
                 this->awl_thermostat() ? "yes" : "no",
@@ -646,7 +647,7 @@ bool WaterFurnaceAurora::detect_looks_unready_(const RegisterMap &result) const 
     return true;
   }
 
-  {
+  if (!this->awl_thermostat_override_) {
     const uint16_t *tstat = reg_find(result, registers::THERMOSTAT_INSTALLED);
     if (tstat != nullptr && *tstat != COMPONENT_NOT_INSTALLED &&
         *tstat != COMPONENT_UNSUPPORTED &&
@@ -917,10 +918,11 @@ void WaterFurnaceAurora::finish_setup_() {
   ESP_LOGI(TAG, "  IZ2: %s%s (v%.2f, %d zones)", this->has_iz2_ ? "yes" : "no",
            this->iz2_override_ ? " (override)" : "",
            this->iz2_version_, this->num_iz2_zones_);
-  ESP_LOGI(TAG, "  Tstat: v%.2f installed=%s awl_thermostat=%s",
+  ESP_LOGI(TAG, "  Tstat: v%.2f installed=%s awl_thermostat=%s%s",
            this->thermostat_version_,
            this->has_thermostat_ ? "yes" : "no",
-           this->awl_thermostat() ? "yes" : "no");
+           this->awl_thermostat() ? "yes" : "no",
+           this->awl_thermostat_override_ ? " (override)" : "");
   ESP_LOGI(TAG, "  AWL communicating: %s (thermostat=%s iz2=%s)",
            this->awl_communicating() ? "yes" : "no",
            this->awl_thermostat() ? "yes" : "no",
