@@ -141,7 +141,14 @@ waterfurnace_aurora:
   has_iz2: true
   has_awl_thermostat: true   # thermostat registers valid despite an old/unknown version
   num_iz2_zones: 3
+  # HydroStat water-to-water tank setpoints (optional; defaults are the air values)
+  heating_setpoint_min: 80
+  heating_setpoint_max: 140
+  cooling_setpoint_min: 40
+  cooling_setpoint_max: 85
 ```
+
+The four setpoint range keys apply to reads, writes and the climate dial, and are in °F. Defaults are 40-90 heating and 54-99 cooling, matching an AWL air thermostat. The HydroStat water-to-water ranges are 80-140 heating (capped at 130 on those units) and 40-85 cooling, so set them when using `has_awl_thermostat` on a tank.
 
 ### ESP8266 Notes
 
