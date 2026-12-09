@@ -39,5 +39,7 @@ jobs:
             pip install --pre esphome
           fi
 
-      - name: Compile test configuration
-        run: esphome compile tests/waterfurnace-test.yaml
+      - name: Compile test configurations
+        run: |
+          esphome compile tests/waterfurnace-test.yaml
+          esphome compile tests/waterfurnace-test-profiles.yaml

@@ -127,7 +127,7 @@ The component automatically detects installed hardware at startup:
 - **Energy Monitor Level**: register 412 (None, Compressor Monitor, Energy Monitor); gates refrigeration and energy registers
 - **Pump Type**: register 413 (Open Loop, FC1, FC2, VS Pump, etc.); gates modulating loop-output registers 321–325 for VS pump **and** Open Loop (shared 0–10V / control-valve path). Fixed-speed types (FC1/FC2) are excluded.
 - **AWL Versions**: thermostat (register 801), AXB (register 807), IZ2 (register 813); gates register selection
-- **Thermostat registers**: ambient (502), heating/cooling setpoints (745/746) and mode (12006) are read and writeable only when the thermostat reports installed with version 3.0 or newer. Some HydroStat water-to-water installs report an older or unreadable version while those registers still hold the tank temperature and setpoints; set `has_awl_thermostat: true` to treat them as valid.
+- **Thermostat registers**: ambient (502), heating/cooling setpoints (745/746) and mode (12006) are read and writeable only when the thermostat reports installed with version 3.0 or newer. Some HydroStat water-to-water installs report an older or unreadable version while those registers still hold the tank temperature and setpoints; use `thermostat: hydrostat` to treat them as valid and apply the tank setpoint ranges.
 
 Sensors that depend on hardware not present show as "Unknown" in Home Assistant. If auto-detection fails, you can add manual overrides to your YAML. These merge with the package configuration (you do not need to redefine the base component):
 
@@ -136,19 +136,36 @@ Sensors that depend on hardware not present show as "Unknown" in Home Assistant.
 # The package already defines the waterfurnace_aurora component; ESPHome
 # merges these keys with the package's base definition.
 waterfurnace_aurora:
-  has_axb: true
-  has_vs_drive: true
-  has_iz2: true
-  has_awl_thermostat: true   # thermostat registers valid despite an old/unknown version
-  num_iz2_zones: 3
-  # HydroStat water-to-water tank setpoints (optional; defaults are the air values)
-  heating_setpoint_min: 80
-  heating_setpoint_max: 140
-  cooling_setpoint_min: 40
-  cooling_setpoint_max: 85
+  # Pick the unit/controller profile, or leave it out for auto-detection.
+  thermostat: hydrostat       # auto (default) | awl | hydrostat | dry_contact
+  overrides:
+    axb: true                 # tri-state: unset = auto, true/false = force
+    vs_drive: true
+    iz2: true
+    iz2_zones: 3
+    water_temps_swapped: false
+    # Optional setpoint bounds; set only the bound you need (the other comes
+    # from the profile). Values are °F.
+    heating_setpoint:
+      min: 80
+      max: 130
+    cooling_setpoint:
+      min: 40
+      max: 85
 ```
 
-The four setpoint range keys apply to reads, writes and the climate dial, and are in °F. Defaults are 40-90 heating and 54-99 cooling, matching an AWL air thermostat. The HydroStat water-to-water ranges are 80-140 heating (capped at 130 on those units) and 40-85 cooling, so set them when using `has_awl_thermostat` on a tank.
+**Profiles.** `auto` keeps the version-based thermostat detection. `awl` forces the air-thermostat path on, `hydrostat` forces it on with the water-to-water tank ranges, and `dry_contact` forces status-only (no 502/745/746/12006 control). `overrides.axb`, `overrides.vs_drive`, and `overrides.iz2` are tri-state: leave them out to auto-detect, or set `true`/`false` to force the result.
+
+| Profile | Thermostat path | Heating range | Cooling range |
+| --- | --- | --- | --- |
+| `auto` | detected, version 3.0+ | 40-90 °F | 54-99 °F |
+| `awl` | forced on | 40-90 °F | 54-99 °F |
+| `hydrostat` | forced on | 80-130 °F | 40-85 °F |
+| `dry_contact` | forced off | 40-90 °F | 54-99 °F |
+
+The HydroStat manual says 80-140 °F heating, but those water-to-water units cap at 130 °F; set `overrides.heating_setpoint.max: 140` if your unit accepts it. The ranges apply to reads, writes and the dial. IZ2 zone entities keep their original 40-99 °F dial and 40-90 / 54-99 °F write checks.
+
+**Legacy flat keys** still work as aliases: `has_axb`, `has_vs_drive`, `has_iz2`, `num_iz2_zones`, `has_awl_thermostat`, `water_temps_swapped`, `heating_setpoint_min/max`, and `cooling_setpoint_min/max`. `has_awl_thermostat: true` maps to `thermostat: awl`; `false` maps to `thermostat: dry_contact`. Do not set a legacy key and its `overrides` equivalent at the same time.
 
 ### ESP8266 Notes
 

@@ -64,6 +64,25 @@ waterfurnace_aurora:
   update_interval: ${update_interval}
   flow_control_pin: ${flow_control_pin}
 
+  # Optional: pick the thermostat/unit profile instead of auto-detecting it.
+  # thermostat: hydrostat   # auto (default) | awl | hydrostat | dry_contact
+  #
+  # Optional hardware overrides. Anything left out is auto-detected, so
+  # uncomment only what this unit needs. Setpoint bounds are in °F and can be
+  # set one at a time; the other bound comes from the profile.
+  # overrides:
+  #   axb: true
+  #   vs_drive: true
+  #   iz2: true
+  #   iz2_zones: 3
+  #   water_temps_swapped: false
+  #   heating_setpoint:
+  #     min: 80
+  #     max: 140
+  #   cooling_setpoint:
+  #     min: 40
+  #     max: 85
+
 # =============================================================================
 # CLIMATE ENTITIES
 # =============================================================================
