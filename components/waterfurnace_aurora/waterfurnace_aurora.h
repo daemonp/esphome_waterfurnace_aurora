@@ -1120,6 +1120,9 @@ class WaterFurnaceAurora : public PollingComponent, public uart::UARTDevice
   std::string cached_fault_history_;
   // Last published hardware summary (detected once; re-published after re-detect).
   std::string cached_hardware_summary_;
+  // One-shot read of registers 601-699: true at boot (so the summary is populated
+  // on the first poll) and after Clear Fault History.
+  bool fault_history_refresh_{true};
 };
 
 }  // namespace waterfurnace_aurora

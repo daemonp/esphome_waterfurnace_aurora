@@ -481,6 +481,20 @@ std::string registers_to_string(const uint16_t *regs, size_t count);
 /// Accepts uint16_t to avoid implicit narrowing from register values.
 const char *get_fault_description(uint16_t code);
 
+/// Format a fault-history summary from per-code occurrence counts.
+///
+/// `counts[i]` is the lifetime occurrence count for fault code E(i+1), i.e.
+/// register 601 is E1. Zero and 0xFFFF entries (unused or unpopulated
+/// registers) are skipped. Entries are listed in ascending code order because
+/// registers 601-699 are lifetime counters, not a chronological log.
+///
+/// Three stages keep the result within Home Assistant's 255-character text
+/// limit without truncating mid-entry:
+///   1. codes, counts and descriptions, e.g. "E4 x3 (Freeze Detect FP2)";
+///   2. codes and counts only, e.g. "E4 x3";
+///   3. whole entries plus "(+N more)" for whatever does not fit.
+std::string format_fault_history(const uint16_t *counts, size_t count);
+
 /// Get HVAC mode string.
 const char *get_hvac_mode_string(HeatingMode mode);
 

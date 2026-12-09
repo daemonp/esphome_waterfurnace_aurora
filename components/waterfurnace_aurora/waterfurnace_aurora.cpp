@@ -1395,9 +1395,13 @@ void WaterFurnaceAurora::finish_poll_cycle_() {
   // Publish all sensors from the fully-populated cache
   this->publish_all_sensors_();
   
-  // Check if we need fault history this cycle
+  // Fault history normally rides the slow tier (every 60 cycles, ~5 min). Read it
+  // on the first cycle after setup and right after Clear Fault History, but only
+  // once queued writes (e.g. the Clear itself) have drained.
   bool slow_poll = (this->poll_tier_counter_ % 60) == 0;
-  if (slow_poll && (this->fault_history_sensor_ != nullptr || this->has_any_fault_counter_sensor_)) {
+  bool refresh = this->fault_history_refresh_ && this->pending_writes_len_ == 0;
+  if ((slow_poll || refresh) &&
+      (this->fault_history_sensor_ != nullptr || this->has_any_fault_counter_sensor_)) {
     this->start_fault_history_read_();
     return;
   }
@@ -1412,6 +1416,9 @@ void WaterFurnaceAurora::finish_poll_cycle_() {
 }
 
 void WaterFurnaceAurora::start_fault_history_read_() {
+  // One-shot: cleared here so an ABC that ignores func 0x41 is not re-polled
+  // every cycle. Slow-tier polling still retries every ~5 min.
+  this->fault_history_refresh_ = false;
   ESP_LOGD(TAG, "Starting fault history read (func 0x41, regs 601-699)");
   // Ruby gem reads 601..699 via func 0x41 (read contiguous ranges).
   // The ABC board does not respond to func 0x03 for this register range.
@@ -1452,41 +1459,19 @@ void WaterFurnaceAurora::process_fault_history_response_(const protocol::ParsedR
   }
 
   if (this->fault_history_sensor_ != nullptr) {
-    // Reuse cached string to avoid heap allocation on every slow-tier cycle (~5min).
-    // clear() preserves the existing buffer capacity (reserved to 256 in setup()).
-    this->cached_fault_history_.clear();
-    int fault_count = 0;
-    const int max_faults = 10;
-    
+    // Register 601 is E1 and its value is the lifetime occurrence count, not the
+    // code. The old code treated the count as the code (value % 100), which
+    // mislabelled every entry and dropped counts of 100, 200, ...
+    constexpr size_t FAULT_COUNT = registers::FAULT_HISTORY_END - registers::FAULT_HISTORY_START + 1;
+    uint16_t counts[FAULT_COUNT] = {0};
     for (const auto &rv : resp.registers) {
-      if (fault_count >= max_faults) break;
-      if (rv.value == 0 || rv.value == 0xFFFF) continue;
-      
-      uint8_t fault_code = rv.value % 100;
-      if (fault_code == 0) continue;
-      
-      if (!this->cached_fault_history_.empty()) this->cached_fault_history_ += "; ";
-      this->cached_fault_history_ += "E";
-      char code_buf[4];
-      snprintf(code_buf, sizeof(code_buf), "%u", fault_code);
-      this->cached_fault_history_ += code_buf;
-      
-      const char *desc = get_fault_description(fault_code);
-      if (desc && strcmp(desc, "Unknown Fault") != 0) {
-        this->cached_fault_history_ += " (";
-        this->cached_fault_history_ += desc;
-        this->cached_fault_history_ += ")";
-      }
-      fault_count++;
+      if (rv.address < registers::FAULT_HISTORY_START || rv.address > registers::FAULT_HISTORY_END)
+        continue;
+      counts[rv.address - registers::FAULT_HISTORY_START] = rv.value;
     }
-    
-    if (this->cached_fault_history_.empty()) {
-      this->cached_fault_history_ = "No faults";
-    } else if (fault_count >= max_faults) {
-      this->cached_fault_history_ += "...";
-    }
-    
-    this->fault_history_sensor_->publish_state(this->cached_fault_history_);
+
+    std::string history = format_fault_history(counts, FAULT_COUNT);
+    this->publish_text_if_changed(this->fault_history_sensor_, this->cached_fault_history_, history);
   }
   
   // Chain dealer info read if any dealer sensor is configured and not yet read
@@ -2617,6 +2602,9 @@ bool WaterFurnaceAurora::set_loop_pressure_trip(float value) {
 bool WaterFurnaceAurora::clear_fault_history() {
   ESP_LOGI(TAG, "Clearing fault history");
   this->write_register(registers::CLEAR_FAULT_HISTORY, registers::CLEAR_FAULT_MAGIC);
+  // Refresh the summary once the Clear write drains instead of waiting for the
+  // next slow-tier poll (up to 5 minutes).
+  this->fault_history_refresh_ = true;
   return true;
 }
 

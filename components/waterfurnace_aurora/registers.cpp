@@ -162,6 +162,76 @@ const char *get_fault_description(uint16_t code) {
 }
 
 // ============================================================================
+// Fault History Formatting
+// ============================================================================
+
+// Home Assistant rejects text sensor states longer than 255 characters and
+// reports them as "Unknown"; keep the summary at or below this limit.
+static constexpr size_t FAULT_HISTORY_MAX_LEN = 255;
+
+static std::string format_fault_entry(uint16_t code, uint16_t occurrences, bool with_description) {
+  std::string out = "E";
+  out += std::to_string(code);
+  out += " x";
+  out += std::to_string(occurrences);
+  if (with_description) {
+    const char *desc = get_fault_description(code);
+    if (desc != nullptr && strcmp(desc, "Unknown Fault") != 0) {
+      out += " (";
+      out += desc;
+      out += ")";
+    }
+  }
+  return out;
+}
+
+std::string format_fault_history(const uint16_t *counts, size_t count) {
+  if (counts == nullptr || count == 0) return "No faults";
+
+  // Registers 601-699 are lifetime counters, so list codes in ascending order.
+  struct Entry {
+    uint16_t code;
+    uint16_t occurrences;
+  };
+  std::vector<Entry> entries;
+  entries.reserve(count);
+  for (size_t i = 0; i < count; i++) {
+    if (counts[i] == 0 || counts[i] == 0xFFFF) continue;
+    entries.push_back({static_cast<uint16_t>(i + 1), counts[i]});
+  }
+  if (entries.empty()) return "No faults";
+
+  // Stage 1: full text with descriptions.
+  std::string full;
+  for (size_t i = 0; i < entries.size(); i++) {
+    if (i > 0) full += "; ";
+    full += format_fault_entry(entries[i].code, entries[i].occurrences, true);
+  }
+  if (full.size() <= FAULT_HISTORY_MAX_LEN) return full;
+
+  // Stage 2: compact codes and counts only.
+  std::string compact;
+  for (size_t i = 0; i < entries.size(); i++) {
+    if (i > 0) compact += "; ";
+    compact += format_fault_entry(entries[i].code, entries[i].occurrences, false);
+  }
+  if (compact.size() <= FAULT_HISTORY_MAX_LEN) return compact;
+
+  // Stage 3: keep whole entries and count the remainder.
+  std::string capped = format_fault_entry(entries[0].code, entries[0].occurrences, false);
+  for (size_t i = 1; i < entries.size(); i++) {
+    std::string suffix = "; ... (+" + std::to_string(entries.size() - i) + " more)";
+    std::string piece = "; " + format_fault_entry(entries[i].code, entries[i].occurrences, false);
+    if (capped.size() + piece.size() + suffix.size() > FAULT_HISTORY_MAX_LEN) {
+      capped += suffix;
+      return capped;
+    }
+    capped += piece;
+  }
+  return capped;
+}
+
+// ============================================================================
 // String Lookup Functions
 // ============================================================================
 

@@ -198,6 +198,64 @@ TEST_CASE("format_hardware_summary", "[registers][hardware_config]") {
   }
 }
 
+TEST_CASE("format_fault_history", "[registers][fault]") {
+  uint16_t counts[99] = {0};
+
+  SECTION("no faults") {
+    REQUIRE(format_fault_history(counts, 99) == "No faults");
+  }
+
+  SECTION("empty input") {
+    REQUIRE(format_fault_history(nullptr, 0) == "No faults");
+  }
+
+  SECTION("codes come from position, counts from value") {
+    counts[3] = 3;    // E4
+    counts[98] = 2;   // E99
+    REQUIRE(format_fault_history(counts, 99) ==
+            "E4 x3 (Freeze Detect FP2); E99 x2 (System Reset)");
+  }
+
+  SECTION("count of 100 is preserved") {
+    // Regression: the old decoder used value % 100 as the code, so a count of
+    // 100 decoded to fault code 0 and was silently dropped.
+    counts[98] = 100;
+    REQUIRE(format_fault_history(counts, 99) == "E99 x100 (System Reset)");
+  }
+
+  SECTION("0 and 0xFFFF are treated as unpopulated") {
+    counts[0] = 0;
+    counts[1] = 0xFFFF;
+    counts[2] = 1;
+    REQUIRE(format_fault_history(counts, 99) == "E3 x1 (Low Pressure)");
+  }
+
+  SECTION("unknown fault code omits the description") {
+    counts[49] = 7;  // E50 has no description
+    REQUIRE(format_fault_history(counts, 99) == "E50 x7");
+  }
+
+  SECTION("compact form when descriptions overflow 255 characters") {
+    for (size_t i = 0; i < 30; i++) counts[i] = 1;
+    std::string out = format_fault_history(counts, 99);
+    REQUIRE(out.size() <= 255);
+    REQUIRE(out.find('(') == std::string::npos);  // descriptions dropped
+    REQUIRE(out.rfind("E1 x1; E2 x1", 0) == 0);
+    REQUIRE(out.find("E30 x1") != std::string::npos);  // nothing lost yet
+    REQUIRE(out.size() >= 150);
+  }
+
+  SECTION("hard cap keeps whole entries and reports the remainder") {
+    for (size_t i = 0; i < 99; i++) counts[i] = 65534;
+    std::string out = format_fault_history(counts, 99);
+    REQUIRE(out.size() <= 255);
+    REQUIRE(out.rfind("E1 x65534", 0) == 0);
+    REQUIRE(out.find("more)") != std::string::npos);
+    // Never truncate mid-entry: every "E" token is followed by " x<count>".
+    REQUIRE(out.find("E1 x65534; E2 x65534") == 0);
+  }
+}
+
 // ============================================================================
 // String Lookups
 // ============================================================================
