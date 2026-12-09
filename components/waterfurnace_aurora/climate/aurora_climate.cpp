@@ -85,11 +85,17 @@ climate::ClimateTraits AuroraClimate::traits() {
   // Temperature ranges in °C for the climate entity. The hub's configured
   // ranges are the union of heating and cooling, since a dual-setpoint dial
   // has one visual range. AWL air defaults: 40-90 F heating, 54-99 F cooling.
-  // HydroStat water-to-water can widen these to 80-140 F / 40-85 F in YAML.
-  float visual_min_f = std::min(this->parent_->get_heating_setpoint_min(),
-                                this->parent_->get_cooling_setpoint_min());
-  float visual_max_f = std::max(this->parent_->get_heating_setpoint_max(),
-                                this->parent_->get_cooling_setpoint_max());
+  // A HydroStat water-to-water profile can widen these to 80-130 F / 40-85 F.
+  // IZ2 zones keep the original 40-99 F dial: their registers and write
+  // checks are separate and physically cap at 99 F.
+  float visual_min_f = 40.0f;
+  float visual_max_f = 99.0f;
+  if (this->parent_ != nullptr && !this->is_iz2_mode_()) {
+    visual_min_f = std::min(this->parent_->get_heating_setpoint_min(),
+                            this->parent_->get_cooling_setpoint_min());
+    visual_max_f = std::max(this->parent_->get_heating_setpoint_max(),
+                            this->parent_->get_cooling_setpoint_max());
+  }
   traits.set_visual_min_temperature(fahrenheit_to_celsius(visual_min_f));
   traits.set_visual_max_temperature(fahrenheit_to_celsius(visual_max_f));
   traits.set_visual_temperature_step(0.5);

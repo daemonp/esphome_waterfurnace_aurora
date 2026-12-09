@@ -18,6 +18,7 @@
 #include <cmath>
 #include <cstring>
 #include <functional>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -27,6 +28,15 @@ namespace waterfurnace_aurora {
 // ============================================================================
 // State Machine
 // ============================================================================
+
+// How the thermostat/AWL register path behaves. `auto` keeps the original
+// version-based detection; the other profiles force it on or off.
+enum class ThermostatProfile : uint8_t {
+  AUTO = 0,         // detect: installed and version >= 3.0
+  AWL = 1,          // force on with the air-thermostat setpoint ranges
+  HYDROSTAT = 2,    // force on with the water-to-water tank setpoint ranges
+  DRY_CONTACT = 3,  // force off (status-only, no 502/745/746/12006 control)
+};
 
 enum class State : uint8_t {
   SETUP_READ_ID,            // Read model/serial/program info
@@ -89,11 +99,17 @@ class WaterFurnaceAurora : public PollingComponent, public uart::UARTDevice
   void set_read_retries(uint8_t retries) { this->read_retries_ = retries; }
 
   // Hardware override setters (skip auto-detection when set)
-  void set_has_axb_override(bool value) { this->has_axb_ = value; this->axb_override_ = true; }
-  void set_has_vs_drive_override(bool value) { this->has_vs_drive_ = value; this->vs_drive_override_ = true; }
-  void set_has_iz2_override(bool value) { this->has_iz2_ = value; this->iz2_override_ = true; }
-  void set_num_iz2_zones_override(uint8_t value) { this->num_iz2_zones_ = value; this->iz2_zones_override_ = true; }
-  void set_awl_thermostat_override(bool value) { this->awl_thermostat_override_ = value; }
+  void set_thermostat_profile(ThermostatProfile profile) {
+    this->thermostat_profile_ = profile;
+  }
+  void set_thermostat_profile(uint8_t profile) {
+    this->thermostat_profile_ = static_cast<ThermostatProfile>(profile);
+  }
+  // std::optional tri-state: unset = auto-detect, value = force that result.
+  void set_axb_override(bool value) { this->axb_override_ = value; }
+  void set_vs_drive_override(bool value) { this->vs_drive_override_ = value; }
+  void set_iz2_override(bool value) { this->iz2_override_ = value; }
+  void set_iz2_zones_override(uint8_t value) { this->iz2_zones_override_ = value; }
   void set_heating_setpoint_range(float min_f, float max_f) {
     this->heating_setpoint_min_ = min_f;
     this->heating_setpoint_max_ = max_f;
@@ -559,12 +575,37 @@ class WaterFurnaceAurora : public PollingComponent, public uart::UARTDevice
   
   // AWL version helpers
   bool awl_axb() const { return this->has_axb_ && this->axb_version_ >= 2.0f; }
-  // Match gem: thermostat? && version >= 3.0 (reg 800 != 3, reg 801 / 100)
-  // `has_awl_thermostat: true` forces this for units whose thermostat reports an
-  // older/unknown version but whose 502/745/746/12006 registers are valid.
+  // Match gem: thermostat? && version >= 3.0 (reg 800 != 3, reg 801 / 100).
+  // The awl/hydrostat profiles force it on for units whose thermostat reports
+  // an older/unknown version but whose 502/745/746/12006 registers are valid;
+  // dry_contact forces the status-only path.
   bool awl_thermostat() const {
-    return this->awl_thermostat_override_ ||
-           (this->has_thermostat_ && this->thermostat_version_ >= 3.0f);
+    switch (this->thermostat_profile_) {
+      case ThermostatProfile::DRY_CONTACT:
+        return false;
+      case ThermostatProfile::AWL:
+      case ThermostatProfile::HYDROSTAT:
+        return true;
+      case ThermostatProfile::AUTO:
+      default:
+        return this->has_thermostat_ && this->thermostat_version_ >= 3.0f;
+    }
+  }
+  bool thermostat_profile_forced() const {
+    return this->thermostat_profile_ != ThermostatProfile::AUTO;
+  }
+  const char *get_thermostat_profile_string() const {
+    switch (this->thermostat_profile_) {
+      case ThermostatProfile::AWL:
+        return "awl";
+      case ThermostatProfile::HYDROSTAT:
+        return "hydrostat";
+      case ThermostatProfile::DRY_CONTACT:
+        return "dry_contact";
+      case ThermostatProfile::AUTO:
+      default:
+        return "auto";
+    }
   }
   bool awl_iz2() const { return this->has_iz2_ && this->iz2_version_ >= 2.0f; }
   bool is_ecm_blower() const { return this->blower_type_ == BlowerType::ECM_208 || this->blower_type_ == BlowerType::ECM_265; }
@@ -679,11 +720,11 @@ class WaterFurnaceAurora : public PollingComponent, public uart::UARTDevice
   GPIOPin *flow_control_pin_{nullptr};
   
   // Hardware override flags
-  bool axb_override_{false};
-  bool vs_drive_override_{false};
-  bool iz2_override_{false};
-  bool awl_thermostat_override_{false};  ///< Force thermostat registers valid (has_awl_thermostat)
-  bool iz2_zones_override_{false};
+  std::optional<bool> axb_override_;
+  std::optional<bool> vs_drive_override_;
+  std::optional<bool> iz2_override_;
+  std::optional<uint8_t> iz2_zones_override_;
+  ThermostatProfile thermostat_profile_{ThermostatProfile::AUTO};
   bool water_temps_swapped_{false};  ///< Physical EWT/LWT thermistors on wrong pipes
   // Valid setpoint ranges in °F. AWL air thermostats use 40-90 heating / 54-99
   // cooling; HydroStat water-to-water uses 80-140 (capped at 130) / 40-85.
