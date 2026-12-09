@@ -117,6 +117,26 @@ wifi:
 | `update_interval` | `5s` | How often to poll the heat pump (base interval for fast tier) |
 | `read_retries` | `2` | Number of Modbus read retries on failure (0-10) |
 
+### Pinning the component version
+
+The package pulls the C++/Python component from GitHub using `component_ref`,
+which defaults to `master`. Pin it to keep a working version:
+
+```yaml
+substitutions:
+  # A release tag, branch, or full 40-character commit SHA.
+  component_ref: "a2473a43d97b409a380dc31273c298595783bbd9"
+```
+
+Use a tag, a branch, or the full 40-character SHA. ESPHome fetches refs with
+`git fetch`, so short SHAs fail (`couldn't find remote ref a2473a4`). Tags are
+the cleanest immutable pin.
+
+Keep the ref on the `packages:` line (`...waterfurnace_aurora.yaml@master`) and
+`component_ref` in step: the package YAML defines the entity list, while
+`component_ref` selects the code that backs it, so a mismatch can expose YAML
+entities your code does not have.
+
 ### Hardware Detection
 
 The component automatically detects installed hardware at startup:
@@ -127,6 +147,7 @@ The component automatically detects installed hardware at startup:
 - **Energy Monitor Level**: register 412 (None, Compressor Monitor, Energy Monitor); gates refrigeration and energy registers
 - **Pump Type**: register 413 (Open Loop, FC1, FC2, VS Pump, etc.); gates modulating loop-output registers 321–325 for VS pump **and** Open Loop (shared 0–10V / control-valve path). Fixed-speed types (FC1/FC2) are excluded.
 - **AWL Versions**: thermostat (register 801), AXB (register 807), IZ2 (register 813); gates register selection
+- **Hardware summary**: exposed as the `hardware_config` diagnostic text sensor, e.g. `Tstat: v4.06, AXB: v4.01, VS: yes, IZ2: no, Blower: ECM, Pump: VS Pump, Energy: 2, Hum: no, Dehum: no`. Forced profiles and overrides are marked, and the raw reported versions stay visible (HydroStat units often report `v0.00`).
 - **Thermostat registers**: ambient (502), heating/cooling setpoints (745/746) and mode (12006) are read and writeable only when the thermostat reports installed with version 3.0 or newer. Some HydroStat water-to-water installs report an older or unreadable version while those registers still hold the tank temperature and setpoints; use `thermostat: hydrostat` to treat them as valid and apply the tank setpoint ranges.
 
 Sensors that depend on hardware not present show as "Unknown" in Home Assistant. If auto-detection fails, you can add manual overrides to your YAML. These merge with the package configuration (you do not need to redefine the base component):

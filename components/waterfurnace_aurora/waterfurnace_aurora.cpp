@@ -866,7 +866,40 @@ void WaterFurnaceAurora::process_setup_vs_probe_response_(const protocol::Parsed
 
 void WaterFurnaceAurora::finish_setup_() {
   this->setup_complete_ = true;
-  
+
+  // Hardware summary: never publish the zeroed defaults when the heat pump did
+  // not answer at boot. The summary fills in after the re-detect pass.
+  if (this->hardware_config_sensor_ != nullptr) {
+    if (this->needs_redetect_) {
+      this->publish_text_if_changed(this->hardware_config_sensor_,
+                                    this->cached_hardware_summary_,
+                                    std::string("Waiting for heat pump"));
+    } else {
+      HardwareSummary summary;
+      summary.thermostat_installed = this->has_thermostat_;
+      summary.thermostat_version = this->thermostat_version_;
+      summary.thermostat_profile =
+          this->thermostat_profile_forced() ? this->get_thermostat_profile_string() : nullptr;
+      summary.axb = this->has_axb_;
+      summary.axb_version = this->axb_version_;
+      summary.axb_forced = this->axb_override_.has_value();
+      summary.vs_drive = this->has_vs_drive_;
+      summary.vs_forced = this->vs_drive_override_.has_value();
+      summary.iz2 = this->has_iz2_;
+      summary.iz2_version = this->iz2_version_;
+      summary.iz2_zones = this->num_iz2_zones_;
+      summary.iz2_forced = this->iz2_override_.has_value() || this->iz2_zones_override_.has_value();
+      summary.blower_type = this->blower_type_;
+      summary.pump_type = this->pump_type_;
+      summary.energy_monitor_level = this->energy_monitor_level_;
+      summary.humidifier = this->has_humidifier_;
+      summary.dehumidifier = this->has_dehumidifier_;
+      this->publish_text_if_changed(this->hardware_config_sensor_,
+                                    this->cached_hardware_summary_,
+                                    format_hardware_summary(summary));
+    }
+  }
+
   // Publish pump type (detected once, won't change)
   if (this->pump_type_sensor_ != nullptr) {
     this->pump_type_sensor_->publish_state(get_pump_type_string(this->pump_type_));

@@ -1,5 +1,7 @@
 #include "registers.h"
 
+#include <cstdio>
+
 namespace esphome {
 namespace waterfurnace_aurora {
 
@@ -265,6 +267,99 @@ const char *get_pump_type_string(PumpType type) {
     case PumpType::FC2_GLNP: return "FC2_GLNP";
     default: return "Other";
   }
+}
+
+const char *get_blower_type_string(BlowerType type) {
+  switch (type) {
+    case BlowerType::PSC: return "PSC";
+    case BlowerType::ECM_208: return "ECM (208V)";
+    case BlowerType::ECM_265: return "ECM (265V)";
+    case BlowerType::FIVE_SPEED: return "5-Speed";
+    default: return "Unknown";
+  }
+}
+
+// ============================================================================
+// Hardware Summary
+// ============================================================================
+
+namespace {
+void append_field(std::string &out, const std::string &field) {
+  if (!out.empty()) out += ", ";
+  out += field;
+}
+}  // namespace
+
+std::string format_hardware_summary(const HardwareSummary &summary) {
+  std::string out;
+
+  // Thermostat: always show what the board reports, then the forced profile.
+  // HydroStat units often report v0.00; the profile keeps their registers live
+  // and the summary must not hide that.
+  {
+    std::string tstat = "Tstat: ";
+    if (summary.thermostat_installed) {
+      char ver[16];
+      snprintf(ver, sizeof(ver), "v%.2f", summary.thermostat_version);
+      tstat += ver;
+    } else {
+      tstat += "none";
+    }
+    if (summary.thermostat_profile != nullptr && summary.thermostat_profile[0] != '\0') {
+      tstat += " (";
+      tstat += summary.thermostat_profile;
+      tstat += ")";
+    }
+    append_field(out, tstat);
+  }
+
+  {
+    std::string axb = "AXB: ";
+    if (summary.axb) {
+      char ver[16];
+      snprintf(ver, sizeof(ver), "v%.2f", summary.axb_version);
+      axb += ver;
+    } else {
+      axb += "no";
+    }
+    if (summary.axb_forced) axb += " (forced)";
+    append_field(out, axb);
+  }
+
+  {
+    std::string vs = std::string("VS: ") + (summary.vs_drive ? "yes" : "no");
+    if (summary.vs_forced) vs += " (forced)";
+    append_field(out, vs);
+  }
+
+  {
+    std::string iz2;
+    if (summary.iz2) {
+      char ver[48];
+      snprintf(ver, sizeof(ver), "IZ2: v%.2f, %uz", summary.iz2_version,
+               static_cast<unsigned>(summary.iz2_zones));
+      iz2 = ver;
+    } else {
+      iz2 = "IZ2: no";
+    }
+    if (summary.iz2_forced) iz2 += " (forced)";
+    append_field(out, iz2);
+  }
+
+  append_field(out, std::string("Blower: ") + get_blower_type_string(summary.blower_type));
+  append_field(out, std::string("Pump: ") + get_pump_type_string(summary.pump_type));
+  append_field(out, std::string("Energy: ") + std::to_string(summary.energy_monitor_level));
+  append_field(out, std::string("Hum: ") + (summary.humidifier ? "yes" : "no"));
+  append_field(out, std::string("Dehum: ") + (summary.dehumidifier ? "yes" : "no"));
+
+  // Defensive: current fields top out near 130 chars, but trim an unexpected
+  // combination rather than let Home Assistant mark the state Unknown.
+  static constexpr size_t MAX_LEN = 255;
+  if (out.size() > MAX_LEN) {
+    out.resize(MAX_LEN - 3);
+    out += "...";
+  }
+  return out;
 }
 
 std::string get_vs_derate_string(uint16_t value) {

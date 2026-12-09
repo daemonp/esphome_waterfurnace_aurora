@@ -32,6 +32,8 @@ struct TestableHub : public WaterFurnaceAurora {
   bool ecm_blower() const { return this->is_ecm_blower(); }
   bool vs_pump() const { return this->is_vs_pump(); }
   bool awl_axb_controls() const { return this->awl_axb(); }
+  void set_needs_redetect(bool value) { this->needs_redetect_ = value; }
+  void force_finish_setup() { this->finish_setup_(); }
   bool fault_refresh() const { return this->fault_history_refresh_; }
   void set_poll_tier_counter(uint8_t value) { this->poll_tier_counter_ = value; }
   void force_finish_poll_cycle() { this->finish_poll_cycle_(); }
@@ -560,6 +562,48 @@ TEST_CASE("fault history timeout chains to dealer info read", "[hub][state][chai
   REQUIRE(hub.get_response_frame_len() > 0);
   REQUIRE(hub.get_dealer_info_read());
   REQUIRE(dealer_address_1.has_state_);
+}
+
+TEST_CASE("hardware config summary publishes detected hardware", "[hub][hardware_config]") {
+  TestableHub hub;
+  text_sensor::TextSensor summary;
+  hub.set_hardware_config_sensor(&summary);
+  set_millis(0);
+  drive_setup(hub);
+
+  REQUIRE(summary.has_state_);
+  REQUIRE(summary.state ==
+          "Tstat: v3.00, AXB: no, VS: no, IZ2: no, Blower: PSC, Pump: Open Loop, "
+          "Energy: 0, Hum: no, Dehum: no");
+
+  SECTION("offline at boot publishes a waiting state, not zeroed defaults") {
+    hub.set_needs_redetect(true);
+    hub.force_finish_setup();
+    REQUIRE(summary.state == "Waiting for heat pump");
+
+    hub.set_needs_redetect(false);
+    hub.force_finish_setup();
+    REQUIRE(summary.state.rfind("Tstat: v3.00", 0) == 0);
+  }
+
+  SECTION("identical summary is not republished") {
+    int publishes = summary.publish_count_;
+    hub.force_finish_setup();
+    REQUIRE(summary.publish_count_ == publishes);
+  }
+}
+
+TEST_CASE("hardware config shows the forced thermostat profile", "[hub][hardware_config]") {
+  TestableHub hub;
+  text_sensor::TextSensor summary;
+  hub.set_hardware_config_sensor(&summary);
+  hub.set_thermostat_profile(ThermostatProfile::HYDROSTAT);
+  set_millis(0);
+  // HydroStat water-to-water units often report v0.00 on register 801.
+  drive_setup_thermostat(hub, 1, 0);
+
+  REQUIRE(summary.has_state_);
+  REQUIRE(summary.state.rfind("Tstat: v0.00 (hydrostat)", 0) == 0);
 }
 
 TEST_CASE("fault history summary uses register address as the code", "[hub][fault_history]") {

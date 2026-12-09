@@ -297,6 +297,7 @@ class WaterFurnaceAurora : public PollingComponent, public uart::UARTDevice
   void set_model_number_sensor(text_sensor::TextSensor *sensor) { this->model_number_sensor_ = sensor; }
   void set_serial_number_sensor(text_sensor::TextSensor *sensor) { this->serial_number_sensor_ = sensor; }
   void set_fault_history_sensor(text_sensor::TextSensor *sensor) { this->fault_history_sensor_ = sensor; }
+  void set_hardware_config_sensor(text_sensor::TextSensor *sensor) { this->hardware_config_sensor_ = sensor; }
   void set_compressor_derate_sensor(text_sensor::TextSensor *sensor) { this->compressor_derate_sensor_ = sensor; }
   void set_compressor_safe_mode_sensor(text_sensor::TextSensor *sensor) { this->compressor_safe_mode_sensor_ = sensor; }
   void set_compressor_alarm_sensor(text_sensor::TextSensor *sensor) { this->compressor_alarm_sensor_ = sensor; }
@@ -1008,6 +1009,7 @@ class WaterFurnaceAurora : public PollingComponent, public uart::UARTDevice
   text_sensor::TextSensor *model_number_sensor_{nullptr};
   text_sensor::TextSensor *serial_number_sensor_{nullptr};
   text_sensor::TextSensor *fault_history_sensor_{nullptr};
+  text_sensor::TextSensor *hardware_config_sensor_{nullptr};
   text_sensor::TextSensor *compressor_derate_sensor_{nullptr};
   text_sensor::TextSensor *compressor_safe_mode_sensor_{nullptr};
   text_sensor::TextSensor *compressor_alarm_sensor_{nullptr};
@@ -1116,6 +1118,8 @@ class WaterFurnaceAurora : public PollingComponent, public uart::UARTDevice
   // Cached fault history string — reused across slow-tier poll cycles
   // to avoid heap allocation in loop(). Only rebuilt when content changes.
   std::string cached_fault_history_;
+  // Last published hardware summary (detected once; re-published after re-detect).
+  std::string cached_hardware_summary_;
   // One-shot read of registers 601-699: true at boot (so the summary is populated
   // on the first poll) and after Clear Fault History.
   bool fault_history_refresh_{true};

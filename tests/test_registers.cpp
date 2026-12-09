@@ -123,6 +123,81 @@ TEST_CASE("get_fault_description", "[registers][fault]") {
   }
 }
 
+TEST_CASE("format_hardware_summary", "[registers][hardware_config]") {
+  HardwareSummary summary;
+
+  SECTION("minimal unit") {
+    REQUIRE(format_hardware_summary(summary) ==
+            "Tstat: none, AXB: no, VS: no, IZ2: no, Blower: PSC, Pump: Open Loop, "
+            "Energy: 0, Hum: no, Dehum: no");
+  }
+
+  SECTION("fully populated unit") {
+    summary.thermostat_installed = true;
+    summary.thermostat_version = 4.06f;
+    summary.axb = true;
+    summary.axb_version = 4.01f;
+    summary.vs_drive = true;
+    summary.iz2 = true;
+    summary.iz2_version = 2.01f;
+    summary.iz2_zones = 3;
+    summary.blower_type = BlowerType::ECM_208;
+    summary.pump_type = PumpType::VS_PUMP;
+    summary.energy_monitor_level = 2;
+    summary.humidifier = true;
+    summary.dehumidifier = true;
+    REQUIRE(format_hardware_summary(summary) ==
+            "Tstat: v4.06, AXB: v4.01, VS: yes, IZ2: v2.01, 3z, Blower: ECM (208V), "
+            "Pump: VS Pump, Energy: 2, Hum: yes, Dehum: yes");
+  }
+
+  SECTION("hydrostat profile shows the raw v0.00 and the profile name") {
+    summary.thermostat_installed = true;
+    summary.thermostat_version = 0.0f;
+    summary.thermostat_profile = "hydrostat";
+    REQUIRE(format_hardware_summary(summary).rfind("Tstat: v0.00 (hydrostat)", 0) == 0);
+  }
+
+  SECTION("missing thermostat with a forced profile") {
+    summary.thermostat_profile = "awl";
+    REQUIRE(format_hardware_summary(summary).rfind("Tstat: none (awl)", 0) == 0);
+  }
+
+  SECTION("forced overrides are marked") {
+    summary.axb = true;
+    summary.axb_version = 4.01f;
+    summary.axb_forced = true;
+    summary.vs_drive = true;
+    summary.vs_forced = true;
+    summary.iz2_forced = true;
+    std::string out = format_hardware_summary(summary);
+    REQUIRE(out.find("AXB: v4.01 (forced)") != std::string::npos);
+    REQUIRE(out.find("VS: yes (forced)") != std::string::npos);
+    REQUIRE(out.find("IZ2: no (forced)") != std::string::npos);
+  }
+
+  SECTION("stays within the Home Assistant text limit") {
+    summary.thermostat_installed = true;
+    summary.thermostat_version = 4.06f;
+    summary.thermostat_profile = "dry_contact";
+    summary.axb = true;
+    summary.axb_version = 4.01f;
+    summary.axb_forced = true;
+    summary.vs_drive = true;
+    summary.vs_forced = true;
+    summary.iz2 = true;
+    summary.iz2_version = 2.01f;
+    summary.iz2_zones = 6;
+    summary.iz2_forced = true;
+    summary.blower_type = BlowerType::ECM_265;
+    summary.pump_type = PumpType::VS_PUMP_UPS26_99;
+    summary.energy_monitor_level = 2;
+    summary.humidifier = true;
+    summary.dehumidifier = true;
+    REQUIRE(format_hardware_summary(summary).size() <= 255);
+  }
+}
+
 TEST_CASE("format_fault_history", "[registers][fault]") {
   uint16_t counts[99] = {0};
 

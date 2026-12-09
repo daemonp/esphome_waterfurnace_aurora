@@ -504,6 +504,39 @@ const char *get_fan_mode_string(FanMode mode);
 /// Get pump type string.
 const char *get_pump_type_string(PumpType type);
 
+/// Get blower type string.
+const char *get_blower_type_string(BlowerType type);
+
+/// Detected hardware, as shown by the `hardware_config` diagnostic text sensor.
+/// Filled after setup detection; overrides are surfaced separately so the raw
+/// board readings stay visible.
+struct HardwareSummary {
+  bool thermostat_installed{false};
+  float thermostat_version{0.0f};
+  /// Forced profile name ("awl", "hydrostat", "dry_contact"), or nullptr for auto.
+  const char *thermostat_profile{nullptr};
+  bool axb{false};
+  float axb_version{0.0f};
+  bool axb_forced{false};
+  bool vs_drive{false};
+  bool vs_forced{false};
+  bool iz2{false};
+  float iz2_version{0.0f};
+  uint8_t iz2_zones{0};
+  bool iz2_forced{false};
+  BlowerType blower_type{BlowerType::PSC};
+  PumpType pump_type{PumpType::OPEN_LOOP};
+  uint8_t energy_monitor_level{0};
+  bool humidifier{false};
+  bool dehumidifier{false};
+};
+
+/// Format the detected-hardware summary for the diagnostic text sensor.
+/// Uses the raw detected versions plus "(awl)" / "(hydrostat)" / "(forced)"
+/// markers so a profile override never hides what the board reported.
+/// Keeps the result within Home Assistant's 255-character text limit.
+std::string format_hardware_summary(const HardwareSummary &summary);
+
 /// Get VS derate status string from bitmask.
 std::string get_vs_derate_string(uint16_t value);
 

@@ -16,6 +16,8 @@
 # OPTIONAL SUBSTITUTIONS:
 #   modbus_address: Modbus slave address (default: "1")
 #   update_interval: How often to poll the heat pump (default: 5s)
+#   component_ref: Component source ref (default: master). Pin a tag, branch, or
+#                  full 40-character commit SHA; short SHAs are not git refs.
 #
 # Serial settings: 19200 baud, 8 data bits, Even parity, 1 stop bit
 #
@@ -37,12 +39,15 @@ substitutions:
   # Optional settings
   modbus_address: "1"
   update_interval: 5s
+  # Component source ref. Defaults to master; pin a tag or commit to freeze the
+  # C++/Python the package runs. Quote commit SHAs. See README "Pinning".
+  component_ref: master
 
 external_components:
   - source:
       type: git
       url: https://github.com/daemonp/esphome_waterfurnace_aurora
-      ref: master
+      ref: ${component_ref}
     components: [ waterfurnace_aurora ]
 
 # UART configuration for RS-485 communication
@@ -442,6 +447,8 @@ text_sensor:
     # Hardware info
     pump_type:
       name: "Pump Type"
+    hardware_config:
+      name: "Hardware Config"
 
 # =============================================================================
 # SELECTS

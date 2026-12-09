@@ -128,6 +128,7 @@ Complete reference of all Home Assistant entities created by this component.
 | `vs_alarm` | VS Drive alarm codes (5/7-Series) |
 | `axb_inputs` | AXB DIP switch input states |
 | `pump_type` | Detected pump type (e.g., "VS Pump", "FC1", "Open Loop") |
+| `hardware_config` | Detected hardware summary, e.g. `Tstat: v4.06, AXB: v4.01, VS: yes, IZ2: no, Blower: ECM, Pump: VS Pump, Energy: 2, Hum: no, Dehum: no`; forced profile/overrides are marked |
 | `lockout_fault_description` | Human-readable description of last lockout fault (register 26) |
 | `outputs_at_lockout` | System outputs bitmask at time of lockout (register 27) |
 | `inputs_at_lockout` | System inputs bitmask at time of lockout (register 28) |
