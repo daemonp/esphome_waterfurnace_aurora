@@ -28,8 +28,21 @@ CONF_HAS_IZ2 = "has_iz2"
 CONF_HAS_AWL_THERMOSTAT = "has_awl_thermostat"
 CONF_NUM_IZ2_ZONES = "num_iz2_zones"
 CONF_WATER_TEMPS_SWAPPED = "water_temps_swapped"
+CONF_HEATING_SETPOINT_MIN = "heating_setpoint_min"
+CONF_HEATING_SETPOINT_MAX = "heating_setpoint_max"
+CONF_COOLING_SETPOINT_MIN = "cooling_setpoint_min"
+CONF_COOLING_SETPOINT_MAX = "cooling_setpoint_max"
 CONF_ZONE = "zone"
 UNIT_FAHRENHEIT = "°F"
+
+def validate_setpoint_ranges(config):
+    """Validate that each setpoint range runs low to high."""
+    if config[CONF_HEATING_SETPOINT_MIN] >= config[CONF_HEATING_SETPOINT_MAX]:
+        raise cv.Invalid("heating_setpoint_min must be less than heating_setpoint_max")
+    if config[CONF_COOLING_SETPOINT_MIN] >= config[CONF_COOLING_SETPOINT_MAX]:
+        raise cv.Invalid("cooling_setpoint_min must be less than cooling_setpoint_max")
+    return config
+
 
 def validate_zone(value):
     """Validate zone number is 1-6."""
@@ -70,11 +83,19 @@ CONFIG_SCHEMA = (
             # physically connected to the wrong pipes.  Corrects sensor labels,
             # COP heat-register selection, and approach temperature.
             cv.Optional(CONF_WATER_TEMPS_SWAPPED, default=False): cv.boolean,
+            # Valid setpoint ranges in °F. Defaults match an AWL air thermostat;
+            # a HydroStat water-to-water uses 80-140 (capped at 130) heating and
+            # 40-85 cooling.
+            cv.Optional(CONF_HEATING_SETPOINT_MIN, default=40.0): cv.float_range(min=0.0, max=200.0),
+            cv.Optional(CONF_HEATING_SETPOINT_MAX, default=90.0): cv.float_range(min=0.0, max=200.0),
+            cv.Optional(CONF_COOLING_SETPOINT_MIN, default=54.0): cv.float_range(min=0.0, max=200.0),
+            cv.Optional(CONF_COOLING_SETPOINT_MAX, default=99.0): cv.float_range(min=0.0, max=200.0),
         }
     )
     .extend(cv.COMPONENT_SCHEMA)
     .extend(uart.UART_DEVICE_SCHEMA)
 )
+CONFIG_SCHEMA = cv.All(CONFIG_SCHEMA, validate_setpoint_ranges)
 
 
 async def to_code(config):
@@ -108,3 +129,7 @@ async def to_code(config):
     if CONF_NUM_IZ2_ZONES in config:
         cg.add(var.set_num_iz2_zones_override(config[CONF_NUM_IZ2_ZONES]))
     cg.add(var.set_water_temps_swapped(config[CONF_WATER_TEMPS_SWAPPED]))
+    cg.add(var.set_heating_setpoint_range(config[CONF_HEATING_SETPOINT_MIN],
+                                          config[CONF_HEATING_SETPOINT_MAX]))
+    cg.add(var.set_cooling_setpoint_range(config[CONF_COOLING_SETPOINT_MIN],
+                                          config[CONF_COOLING_SETPOINT_MAX]))

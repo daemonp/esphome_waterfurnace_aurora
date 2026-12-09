@@ -94,6 +94,14 @@ class WaterFurnaceAurora : public PollingComponent, public uart::UARTDevice
   void set_has_iz2_override(bool value) { this->has_iz2_ = value; this->iz2_override_ = true; }
   void set_num_iz2_zones_override(uint8_t value) { this->num_iz2_zones_ = value; this->iz2_zones_override_ = true; }
   void set_awl_thermostat_override(bool value) { this->awl_thermostat_override_ = value; }
+  void set_heating_setpoint_range(float min_f, float max_f) {
+    this->heating_setpoint_min_ = min_f;
+    this->heating_setpoint_max_ = max_f;
+  }
+  void set_cooling_setpoint_range(float min_f, float max_f) {
+    this->cooling_setpoint_min_ = min_f;
+    this->cooling_setpoint_max_ = max_f;
+  }
   void set_water_temps_swapped(bool value) { this->water_temps_swapped_ = value; }
 
   // Connected sensor
@@ -353,6 +361,10 @@ class WaterFurnaceAurora : public PollingComponent, public uart::UARTDevice
   float get_ambient_temperature() const { return this->ambient_temp_; }
   float get_heating_setpoint() const { return this->heating_setpoint_; }
   float get_cooling_setpoint() const { return this->cooling_setpoint_; }
+  float get_heating_setpoint_min() const { return this->heating_setpoint_min_; }
+  float get_heating_setpoint_max() const { return this->heating_setpoint_max_; }
+  float get_cooling_setpoint_min() const { return this->cooling_setpoint_min_; }
+  float get_cooling_setpoint_max() const { return this->cooling_setpoint_max_; }
   HeatingMode get_hvac_mode() const { return this->hvac_mode_; }
   FanMode get_fan_mode() const { return this->fan_mode_; }
   
@@ -673,6 +685,12 @@ class WaterFurnaceAurora : public PollingComponent, public uart::UARTDevice
   bool awl_thermostat_override_{false};  ///< Force thermostat registers valid (has_awl_thermostat)
   bool iz2_zones_override_{false};
   bool water_temps_swapped_{false};  ///< Physical EWT/LWT thermistors on wrong pipes
+  // Valid setpoint ranges in °F. AWL air thermostats use 40-90 heating / 54-99
+  // cooling; HydroStat water-to-water uses 80-140 (capped at 130) / 40-85.
+  float heating_setpoint_min_{40.0f};
+  float heating_setpoint_max_{90.0f};
+  float cooling_setpoint_min_{54.0f};
+  float cooling_setpoint_max_{99.0f};
   
   // --- State machine ---
   State state_{State::SETUP_READ_ID};

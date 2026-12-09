@@ -451,61 +451,17 @@ void WaterFurnaceAurora::dump_config() {
   ESP_LOGCONFIG(TAG, "  Connected Timeout: %lums",
                 static_cast<unsigned long>(this->connected_timeout_));
   ESP_LOGCONFIG(TAG, "  Connected Sensor: %s", this->connected_sensor_ != nullptr ? "configured" : "not configured");
-  if (!this->model_number_.empty()) {
-    ESP_LOGCONFIG(TAG, "  Model: %s", this->model_number_.c_str());
-  }
-  if (!this->serial_number_.empty()) {
-    ESP_LOGCONFIG(TAG, "  Serial: %s", this->serial_number_.c_str());
-  }
-  ESP_LOGCONFIG(TAG, "  AXB: %s%s (v%.2f, AWL: %s)", this->has_axb_ ? "yes" : "no",
-                this->axb_override_ ? " (override)" : "",
-                this->axb_version_, this->awl_axb() ? "yes" : "no");
-  ESP_LOGCONFIG(TAG, "  VS Drive: %s%s", this->has_vs_drive_ ? "yes" : "no",
-                this->vs_drive_override_ ? " (override)" : "");
-  ESP_LOGCONFIG(TAG, "  IZ2: %s%s (v%.2f, AWL: %s)", this->has_iz2_ ? "yes" : "no",
-                this->iz2_override_ ? " (override)" : "",
-                this->iz2_version_, this->awl_iz2() ? "yes" : "no");
-  if (this->has_iz2_) {
-    ESP_LOGCONFIG(TAG, "  IZ2 Zones: %d%s", this->num_iz2_zones_,
-                  this->iz2_zones_override_ ? " (override)" : "");
-  }
-  ESP_LOGCONFIG(TAG, "  Tstat: v%.2f installed=%s awl_thermostat=%s%s",
-                this->thermostat_version_,
-                this->has_thermostat_ ? "yes" : "no",
-                this->awl_thermostat() ? "yes" : "no",
-                this->awl_thermostat_override_ ? " (override)" : "");
-  ESP_LOGCONFIG(TAG, "  AWL communicating: %s (thermostat=%s iz2=%s)",
-                this->awl_communicating() ? "yes" : "no",
-                this->awl_thermostat() ? "yes" : "no",
-                this->awl_iz2() ? "yes" : "no");
-  ESP_LOGCONFIG(TAG, "  Humidistat targets: %s (need AWL + humidifier/dehumidifier/VS)",
-                this->has_humidistat_targets() ? "yes" : "no");
-  ESP_LOGCONFIG(TAG, "  DIP Switches: fp1=%d fp2=%d rv=%s acc=%d stages=%d lockout=%s dh_rh=%s%s",
-                this->dip_switches_.fp1, this->dip_switches_.fp2,
-                this->dip_switches_.reversing_valve == ReversingValveType::O_TYPE ? "O" : "B",
-                static_cast<int>(this->dip_switches_.accessory_relay),
-                this->dip_switches_.compressor_stages,
-                this->dip_switches_.lockout == LockoutType::CONTINUOUS ? "continuous" : "pulse",
-                this->dip_switches_.dehumidifier_reheat == DehumidifierReheat::DEHUMIDIFIER ? "dehumidifier" : "reheat",
-                this->dip_switches_.manual ? " (MANUAL)" : "");
-  ESP_LOGCONFIG(TAG, "  Humidifier: %s, Dehumidifier: %s",
-                this->has_humidifier_ ? "yes" : "no",
-                this->has_dehumidifier_ ? "yes" : "no");
-  ESP_LOGCONFIG(TAG, "  Blower: %s", this->blower_type_ == BlowerType::PSC ? "PSC" :
-                this->blower_type_ == BlowerType::FIVE_SPEED ? "5-Speed" : "ECM");
-  ESP_LOGCONFIG(TAG, "  Pump: %s", get_pump_type_string(this->pump_type_));
+  ESP_LOGCONFIG(TAG, "  Heating Setpoint Range: %.0f-%.0f °F",
+                this->heating_setpoint_min_, this->heating_setpoint_max_);
+  ESP_LOGCONFIG(TAG, "  Cooling Setpoint Range: %.0f-%.0f °F",
+                this->cooling_setpoint_min_, this->cooling_setpoint_max_);
   if (this->water_temps_swapped_) {
     ESP_LOGCONFIG(TAG, "  Water Temps Swapped: yes (EWT/LWT labels, COP heat registers, approach temp corrected)");
   }
-  ESP_LOGCONFIG(TAG, "  Energy Monitor: %s",
-                this->energy_monitor_level_ == 0 ? "None" :
-                this->energy_monitor_level_ == 1 ? "Compressor Monitor" : "Energy Monitor");
-  if (this->cop_sensor_ != nullptr && this->energy_monitor_level_ < 2) {
-    ESP_LOGW(TAG, "  COP sensor configured but unit reports energy_monitor_level=%d; "
-                  "TOTAL_WATTS and heat registers will be polled but values may be "
-                  "unreliable without a hardware energy monitor",
-             this->energy_monitor_level_);
-  }
+  // Hardware is detected asynchronously in loop(); printing it here would show
+  // pre-detection defaults (AXB no, Tstat v0.00, Pump Other). finish_setup_()
+  // logs the detected result instead.
+  ESP_LOGCONFIG(TAG, "  Hardware: detected after startup, logged when setup completes");
 }
 
 // ============================================================================
@@ -936,6 +892,20 @@ void WaterFurnaceAurora::finish_setup_() {
   ESP_LOGI(TAG, "  Humidifier: %s, Dehumidifier: %s",
            this->has_humidifier_ ? "yes" : "no",
            this->has_dehumidifier_ ? "yes" : "no");
+  ESP_LOGI(TAG, "  DIP Switches: fp1=%d fp2=%d rv=%s acc=%d stages=%d lockout=%s dh_rh=%s%s",
+           this->dip_switches_.fp1, this->dip_switches_.fp2,
+           this->dip_switches_.reversing_valve == ReversingValveType::O_TYPE ? "O" : "B",
+           static_cast<int>(this->dip_switches_.accessory_relay),
+           this->dip_switches_.compressor_stages,
+           this->dip_switches_.lockout == LockoutType::CONTINUOUS ? "continuous" : "pulse",
+           this->dip_switches_.dehumidifier_reheat == DehumidifierReheat::DEHUMIDIFIER ? "dehumidifier" : "reheat",
+           this->dip_switches_.manual ? " (MANUAL)" : "");
+  if (this->cop_sensor_ != nullptr && this->energy_monitor_level_ < 2) {
+    ESP_LOGW(TAG, "  COP sensor configured but unit reports energy_monitor_level=%d; "
+                  "TOTAL_WATTS and heat registers will be polled but values may be "
+                  "unreliable without a hardware energy monitor",
+             this->energy_monitor_level_);
+  }
   
   // Fire deferred setup callbacks
   for (size_t i = 0; i < this->setup_callbacks_len_; i++) {
@@ -1707,7 +1677,7 @@ void WaterFurnaceAurora::publish_temperature_sensors_(const RegisterMap &regs) {
     const uint16_t *val_hsp = reg_find(regs, registers::HEATING_SETPOINT);
     if (val_hsp) {
       float v = to_tenths(*val_hsp);
-      if (std::isnan(v) || v < 40.0f || v > 90.0f) {
+      if (std::isnan(v) || v < this->heating_setpoint_min_ || v > this->heating_setpoint_max_) {
         this->heating_setpoint_ = NAN;
       } else {
         this->heating_setpoint_ = v;
@@ -1718,7 +1688,7 @@ void WaterFurnaceAurora::publish_temperature_sensors_(const RegisterMap &regs) {
     const uint16_t *val_csp = reg_find(regs, registers::COOLING_SETPOINT);
     if (val_csp) {
       float v = to_tenths(*val_csp);
-      if (std::isnan(v) || v < 54.0f || v > 99.0f) {
+      if (std::isnan(v) || v < this->cooling_setpoint_min_ || v > this->cooling_setpoint_max_) {
         this->cooling_setpoint_ = NAN;
       } else {
         this->cooling_setpoint_ = v;
@@ -2252,8 +2222,9 @@ bool WaterFurnaceAurora::set_heating_setpoint(float temp) {
              this->thermostat_version_);
     return false;
   }
-  if (std::isnan(temp) || temp < 40.0f || temp > 90.0f) {
-    ESP_LOGW(TAG, "Heating setpoint %.1f out of range (40-90)", temp);
+  if (std::isnan(temp) || temp < this->heating_setpoint_min_ || temp > this->heating_setpoint_max_) {
+    ESP_LOGW(TAG, "Heating setpoint %.1f out of range (%.0f-%.0f)", temp,
+             this->heating_setpoint_min_, this->heating_setpoint_max_);
     return false;
   }
   uint16_t value = setpoint_tenths_whole_f(temp);
@@ -2273,8 +2244,9 @@ bool WaterFurnaceAurora::set_cooling_setpoint(float temp) {
              this->thermostat_version_);
     return false;
   }
-  if (std::isnan(temp) || temp < 54.0f || temp > 99.0f) {
-    ESP_LOGW(TAG, "Cooling setpoint %.1f out of range (54-99)", temp);
+  if (std::isnan(temp) || temp < this->cooling_setpoint_min_ || temp > this->cooling_setpoint_max_) {
+    ESP_LOGW(TAG, "Cooling setpoint %.1f out of range (%.0f-%.0f)", temp,
+             this->cooling_setpoint_min_, this->cooling_setpoint_max_);
     return false;
   }
   uint16_t value = setpoint_tenths_whole_f(temp);

@@ -2171,6 +2171,75 @@ TEST_CASE("Number entity rejects 255 % humidistat targets", "[number][humidistat
 }
 
 // ============================================================================
+// Configurable setpoint ranges — HydroStat water-to-water uses wider tank
+// setpoints than an AWL air thermostat (heating 80-140, cooling 40-85).
+// ============================================================================
+
+TEST_CASE("Configurable setpoint ranges apply to reads and writes",
+          "[hub][setpoint][range]") {
+  auto poll_setpoints = [](TestableHub &hub, uint16_t heat_raw, uint16_t cool_raw,
+                           uint32_t t) {
+    set_millis(t);
+    hub.update();
+    auto tx = hub.mock_get_transmitted();
+    REQUIRE(tx.size() > 0);
+    complete_tx(hub, t);
+    std::vector<std::pair<uint16_t, uint16_t>> resp;
+    size_t n = (tx.size() - 4) / 2;
+    for (size_t i = 0; i < n; i++) {
+      uint16_t addr = static_cast<uint16_t>((tx[2 + i * 2] << 8) | tx[3 + i * 2]);
+      uint16_t val = 0;
+      if (addr == registers::HEATING_SETPOINT) val = heat_raw;
+      if (addr == registers::COOLING_SETPOINT) val = cool_raw;
+      if (addr == registers::AMBIENT_TEMP) val = 1200;
+      resp.emplace_back(addr, val);
+    }
+    hub.mock_receive(make_response_42(resp));
+    set_millis(t + 50);
+    hub.loop();
+  };
+
+  SECTION("wider HydroStat ranges accepted for reads and writes") {
+    TestableHub hub;
+    hub.set_heating_setpoint_range(80.0f, 140.0f);
+    hub.set_cooling_setpoint_range(40.0f, 85.0f);
+    set_millis(0);
+    drive_setup_thermostat(hub, 0, 300);  // installed, v3.00
+    REQUIRE(hub.has_awl_thermostat_controls());
+
+    poll_setpoints(hub, 1300, 450, 200);  // 130 F / 45 F
+    REQUIRE(hub.get_heating_setpoint() == Catch::Approx(130.0f));
+    REQUIRE(hub.get_cooling_setpoint() == Catch::Approx(45.0f));
+
+    REQUIRE(hub.set_heating_setpoint(128.0f));
+    REQUIRE(hub.pending_write(0).first == registers::HEATING_SETPOINT_WRITE);
+    REQUIRE(hub.pending_write(0).second == 1280);
+    REQUIRE_FALSE(hub.set_heating_setpoint(79.0f));
+
+    REQUIRE(hub.set_cooling_setpoint(85.0f));
+    REQUIRE(hub.pending_writes() == 2);
+    REQUIRE(hub.pending_write(1).first == registers::COOLING_SETPOINT_WRITE);
+    REQUIRE(hub.pending_write(1).second == 850);
+    REQUIRE_FALSE(hub.set_cooling_setpoint(86.0f));
+  }
+
+  SECTION("default AWL ranges still reject HydroStat values") {
+    TestableHub hub;
+    set_millis(0);
+    drive_setup_thermostat(hub, 0, 300);
+    REQUIRE(hub.has_awl_thermostat_controls());
+
+    poll_setpoints(hub, 1300, 450, 200);
+    REQUIRE(std::isnan(hub.get_heating_setpoint()));
+    REQUIRE(std::isnan(hub.get_cooling_setpoint()));
+
+    REQUIRE_FALSE(hub.set_heating_setpoint(128.0f));
+    REQUIRE_FALSE(hub.set_cooling_setpoint(40.0f));
+    REQUIRE(hub.pending_writes() == 0);
+  }
+}
+
+// ============================================================================
 // Celsius setpoint rounding — the AWL thermostat stores whole degrees F and
 // truncates tenths, so fractional F values landed one degree low.
 // ============================================================================

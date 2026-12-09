@@ -4,6 +4,7 @@
 #include "esphome/core/log.h"
 #include "esphome/core/helpers.h"  // for fahrenheit_to_celsius / celsius_to_fahrenheit
 
+#include <algorithm>
 #include <cmath>
 
 namespace esphome {
@@ -81,10 +82,16 @@ climate::ClimateTraits AuroraClimate::traits() {
   traits.add_supported_preset(climate::CLIMATE_PRESET_NONE);
   traits.add_supported_preset(climate::CLIMATE_PRESET_BOOST);  // Emergency Heat
   
-  // Temperature ranges from thermostat.rb (converted to Celsius for ESPHome)
-  // Heating min: 40°F = 4.4°C, Cooling max: 99°F = 37.2°C
-  traits.set_visual_min_temperature(fahrenheit_to_celsius(40));
-  traits.set_visual_max_temperature(fahrenheit_to_celsius(99));
+  // Temperature ranges in °C for the climate entity. The hub's configured
+  // ranges are the union of heating and cooling, since a dual-setpoint dial
+  // has one visual range. AWL air defaults: 40-90 F heating, 54-99 F cooling.
+  // HydroStat water-to-water can widen these to 80-140 F / 40-85 F in YAML.
+  float visual_min_f = std::min(this->parent_->get_heating_setpoint_min(),
+                                this->parent_->get_cooling_setpoint_min());
+  float visual_max_f = std::max(this->parent_->get_heating_setpoint_max(),
+                                this->parent_->get_cooling_setpoint_max());
+  traits.set_visual_min_temperature(fahrenheit_to_celsius(visual_min_f));
+  traits.set_visual_max_temperature(fahrenheit_to_celsius(visual_max_f));
   traits.set_visual_temperature_step(0.5);
   
   // Humidity target range — union of humidification (15-50%) and dehumidification (35-65%).

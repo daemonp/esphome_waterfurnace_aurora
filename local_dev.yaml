@@ -97,6 +97,10 @@ waterfurnace_aurora:
   # has_vs_drive: true   # Force VS drive detection (5/7-Series)
   # has_iz2: true        # Force IntelliZone 2 detection
   # has_awl_thermostat: true  # Force thermostat registers (502/745/746/12006) valid
+  # heating_setpoint_min: 80     # °F, default 40 (HydroStat water-to-water: 80)
+  # heating_setpoint_max: 140    # °F, default 90 (HydroStat: 140, unit caps 130)
+  # cooling_setpoint_min: 40     # °F, default 54 (HydroStat: 40)
+  # cooling_setpoint_max: 85     # °F, default 99 (HydroStat: 85)
   # num_iz2_zones: 3     # Force IZ2 zone count (1-6)
 
 # =============================================================================
