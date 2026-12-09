@@ -1,0 +1,101 @@
+# CI compilation test for the thermostat profile / overrides schema.
+# Two hub instances in one config: one uses the new nested form, one uses the
+# legacy flat aliases. Compile only, no hardware.
+
+esphome:
+  name: waterfurnace-test-profiles
+  friendly_name: "WaterFurnace Profiles Test"
+
+esp32:
+  board: esp32dev
+  framework:
+    type: arduino
+
+logger:
+  level: DEBUG
+  baud_rate: 0
+
+wifi:
+  ssid: "test_ssid"
+  password: "test_password"
+  manual_ip:
+    static_ip: 192.168.1.101
+    gateway: 192.168.1.1
+    subnet: 255.255.255.0
+
+api:
+  encryption:
+    key: "1Mxas/2HUGgdfNx8it2J8fw2JvHmrvHz4YE7LLOpdJE="
+
+ota:
+  - platform: esphome
+
+external_components:
+  - source:
+      type: local
+      path: ../components
+
+uart:
+  - id: mod_bus_new
+    tx_pin: GPIO17
+    rx_pin: GPIO16
+    baud_rate: 19200
+    parity: EVEN
+    stop_bits: 1
+  - id: mod_bus_legacy
+    tx_pin: GPIO18
+    rx_pin: GPIO19
+    baud_rate: 19200
+    parity: EVEN
+    stop_bits: 1
+
+waterfurnace_aurora:
+  # New pattern: profile plus partial range overrides (max inherits 130 from
+  # the hydrostat profile).
+  - id: aurora_new
+    uart_id: mod_bus_new
+    address: 1
+    thermostat: hydrostat
+    overrides:
+      axb: true
+      vs_drive: true
+      iz2: false
+      iz2_zones: 0
+      water_temps_swapped: false
+      heating_setpoint:
+        min: 80
+      cooling_setpoint:
+        max: 85
+
+  # Legacy flat aliases must keep compiling and map to the same settings.
+  - id: aurora_legacy
+    uart_id: mod_bus_legacy
+    address: 2
+    has_axb: true
+    has_vs_drive: false
+    has_iz2: false
+    num_iz2_zones: 0
+    has_awl_thermostat: true
+    water_temps_swapped: false
+    heating_setpoint_min: 80
+    heating_setpoint_max: 130
+    cooling_setpoint_min: 40
+    cooling_setpoint_max: 85
+
+climate:
+  - platform: waterfurnace_aurora
+    id: aurora_new_climate
+    name: "New Profile Heat Pump"
+    aurora_id: aurora_new
+  - platform: waterfurnace_aurora
+    id: aurora_legacy_climate
+    name: "Legacy Aliases Heat Pump"
+    aurora_id: aurora_legacy
+
+sensor:
+  - platform: waterfurnace_aurora
+    aurora_id: aurora_new
+    heating_setpoint:
+      name: "New Profile Heating Setpoint"
+    cooling_setpoint:
+      name: "New Profile Cooling Setpoint"

@@ -870,8 +870,8 @@ TEST_CASE("IZ2 demand sensors", "[hub][iz2][sensors]") {
   sensor::Sensor unit_demand;
   hub.set_iz2_fan_demand_sensor(&fan_demand);
   hub.set_iz2_unit_demand_sensor(&unit_demand);
-  hub.set_has_iz2_override(true);
-  hub.set_num_iz2_zones_override(2);
+  hub.set_iz2_override(true);
+  hub.set_iz2_zones_override(2);
 
   set_millis(0);
   drive_setup(hub);
@@ -1005,7 +1005,7 @@ TEST_CASE("Leaving air temperature on non-AWL systems", "[hub][sensors]") {
   SECTION("AWL-AXB does not publish NAN after setup") {
     // Override to have AXB present — need to set up with AXB detected.
     // drive_setup defaults to no AXB; we override before calling it.
-    hub.set_has_axb_override(true);
+    hub.set_axb_override(true);
 
     // Custom drive_setup with AXB v2.00 (awl_axb = true: version >= 2.0)
     hub.setup();
@@ -1242,7 +1242,7 @@ TEST_CASE("Approach temperature requires compressor running", "[hub][sensors][de
   hub.set_approach_temperature_sensor(&approach);
 
   // Need AXB for water temps, and refrigeration monitoring for sat condenser
-  hub.set_has_axb_override(true);
+  hub.set_axb_override(true);
 
   // Custom drive_setup with AXB + refrigeration monitoring
   set_millis(0);
@@ -1372,7 +1372,7 @@ static std::set<uint16_t> extract_poll_addresses(const std::vector<uint8_t> &tx)
 // has_axb: whether to set the AXB override
 static void drive_setup_with_pump(WaterFurnaceAurora &hub, uint16_t pump_type_val,
                                   uint16_t axb_version_val, bool has_axb) {
-  if (has_axb) hub.set_has_axb_override(true);
+  if (has_axb) hub.set_axb_override(true);
   hub.setup();
 
   // Step 1: ID request
@@ -1545,7 +1545,7 @@ TEST_CASE("water_temps_swapped corrects sensor labels", "[hub][swap][sensors]") 
   sensor::Sensor ewt, lwt;
   hub.set_entering_water_temperature_sensor(&ewt);
   hub.set_leaving_water_temperature_sensor(&lwt);
-  hub.set_has_axb_override(true);
+  hub.set_axb_override(true);
   hub.set_water_temps_swapped(true);
 
   set_millis(0);
@@ -1584,7 +1584,7 @@ TEST_CASE("water_temps_swapped corrects COP heat register", "[hub][swap][cop]") 
   WaterFurnaceAurora hub;
   sensor::Sensor cop;
   hub.set_cop_sensor(&cop);
-  hub.set_has_axb_override(true);
+  hub.set_axb_override(true);
   hub.set_water_temps_swapped(true);
 
   set_millis(0);
@@ -1688,7 +1688,7 @@ TEST_CASE("water_temps_swapped corrects approach temp in cooling", "[hub][swap][
   WaterFurnaceAurora hub;
   sensor::Sensor approach;
   hub.set_approach_temperature_sensor(&approach);
-  hub.set_has_axb_override(true);
+  hub.set_axb_override(true);
   hub.set_water_temps_swapped(true);
 
   // Custom setup with AXB + refrigeration monitoring
@@ -1974,7 +1974,7 @@ TEST_CASE("Non-AWL publish ignores garbage setpoints; EAT climate fallback", "[h
 TEST_CASE("has_awl_thermostat override enables thermostat registers", "[hub][awl][override]") {
   SECTION("override forces controls on a thermostat below v3.0") {
     TestableHub hub;
-    hub.set_awl_thermostat_override(true);
+    hub.set_thermostat_profile(ThermostatProfile::AWL);
     set_millis(0);
     drive_setup_thermostat(hub, 0, 200);  // installed, v2.00
     REQUIRE(hub.is_setup_complete());
@@ -2012,6 +2012,46 @@ TEST_CASE("has_awl_thermostat override enables thermostat registers", "[hub][awl
     REQUIRE_FALSE(hub.set_heating_setpoint(70.0f));
     REQUIRE_FALSE(hub.set_hvac_mode(HeatingMode::HEAT));
     REQUIRE(hub.pending_writes() == 0);
+  }
+}
+
+TEST_CASE("Thermostat profiles force the control path", "[hub][awl][profile]") {
+  SECTION("hydrostat forces controls on a v2.06 thermostat and tank ranges") {
+    TestableHub hub;
+    hub.set_thermostat_profile(ThermostatProfile::HYDROSTAT);
+    hub.set_heating_setpoint_range(80.0f, 130.0f);
+    hub.set_cooling_setpoint_range(40.0f, 85.0f);
+    set_millis(0);
+    drive_setup_thermostat(hub, 0, 206);  // installed, v2.06
+    REQUIRE(hub.is_setup_complete());
+    REQUIRE(hub.has_awl_thermostat_controls());
+
+    REQUIRE(hub.set_heating_setpoint(128.0f));
+    REQUIRE(hub.pending_write(0).first == registers::HEATING_SETPOINT_WRITE);
+    REQUIRE(hub.pending_write(0).second == 1280);
+    REQUIRE(hub.set_cooling_setpoint(45.0f));
+    REQUIRE(hub.pending_write(1).second == 450);
+    REQUIRE_FALSE(hub.set_heating_setpoint(131.0f));
+  }
+
+  SECTION("dry_contact forces the status-only path even on a v4.06 unit") {
+    TestableHub hub;
+    hub.set_thermostat_profile(ThermostatProfile::DRY_CONTACT);
+    set_millis(0);
+    drive_setup_thermostat(hub, 0, 406);  // installed, v4.06
+    REQUIRE(hub.is_setup_complete());
+    REQUIRE_FALSE(hub.has_awl_thermostat_controls());
+    REQUIRE_FALSE(hub.set_heating_setpoint(70.0f));
+    REQUIRE_FALSE(hub.set_hvac_mode(HeatingMode::HEAT));
+    REQUIRE(hub.pending_writes() == 0);
+  }
+
+  SECTION("auto still follows the installed version") {
+    TestableHub hub;
+    hub.set_thermostat_profile(ThermostatProfile::AUTO);
+    set_millis(0);
+    drive_setup_thermostat(hub, 0, 306);
+    REQUIRE(hub.has_awl_thermostat_controls());
   }
 }
 
@@ -2481,31 +2521,41 @@ TEST_CASE("detect_looks_unready_ honours YAML overrides",
   };
 
   SECTION("overridden AXB present at v0.00 is unready") {
-    hub.set_has_axb_override(true);
+    hub.set_axb_override(true);
     REQUIRE(hub.detect_unready(regs({{registers::AXB_VERSION, 0}})));
     REQUIRE_FALSE(hub.detect_unready(regs({{registers::AXB_VERSION, 401}})));
   }
 
   SECTION("overridden AXB absent is plausible at v0.00") {
-    hub.set_has_axb_override(false);
+    hub.set_axb_override(false);
     REQUIRE_FALSE(hub.detect_unready(regs({{registers::AXB_VERSION, 0}})));
   }
 
   SECTION("overridden IZ2 present at v0.00 is unready") {
-    hub.set_has_iz2_override(true);
+    hub.set_iz2_override(true);
     REQUIRE(hub.detect_unready(regs({{registers::IZ2_VERSION, 0}})));
     REQUIRE_FALSE(hub.detect_unready(regs({{registers::IZ2_VERSION, 100}})));
   }
 
   SECTION("overridden IZ2 absent is plausible at v0.00") {
-    hub.set_has_iz2_override(false);
+    hub.set_iz2_override(false);
     REQUIRE_FALSE(hub.detect_unready(regs({{registers::IZ2_VERSION, 0}})));
   }
 
   SECTION("overridden AWL thermostat at v0.00 is plausible") {
-    hub.set_awl_thermostat_override(true);
+    hub.set_thermostat_profile(ThermostatProfile::AWL);
     REQUIRE_FALSE(hub.detect_unready(regs({{registers::THERMOSTAT_INSTALLED, 0},
                                            {registers::THERMOSTAT_VERSION, 0}})));
+  }
+
+  SECTION("explicit thermostat profiles accept v0.00 and skip the retries") {
+    for (auto profile : {ThermostatProfile::AWL, ThermostatProfile::HYDROSTAT,
+                         ThermostatProfile::DRY_CONTACT}) {
+      TestableHub h;
+      h.set_thermostat_profile(profile);
+      REQUIRE_FALSE(h.detect_unready(regs({{registers::THERMOSTAT_INSTALLED, 1},
+                                           {registers::THERMOSTAT_VERSION, 0}})));
+    }
   }
 }
 

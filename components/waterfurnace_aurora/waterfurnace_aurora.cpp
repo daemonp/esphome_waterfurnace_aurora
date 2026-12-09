@@ -451,9 +451,11 @@ void WaterFurnaceAurora::dump_config() {
   ESP_LOGCONFIG(TAG, "  Connected Timeout: %lums",
                 static_cast<unsigned long>(this->connected_timeout_));
   ESP_LOGCONFIG(TAG, "  Connected Sensor: %s", this->connected_sensor_ != nullptr ? "configured" : "not configured");
-  ESP_LOGCONFIG(TAG, "  Heating Setpoint Range: %.0f-%.0f °F",
+  ESP_LOGCONFIG(TAG, "  Thermostat Profile: %s",
+                this->get_thermostat_profile_string());
+  ESP_LOGCONFIG(TAG, "  Heating Setpoint Range: %.1f-%.1f °F",
                 this->heating_setpoint_min_, this->heating_setpoint_max_);
-  ESP_LOGCONFIG(TAG, "  Cooling Setpoint Range: %.0f-%.0f °F",
+  ESP_LOGCONFIG(TAG, "  Cooling Setpoint Range: %.1f-%.1f °F",
                 this->cooling_setpoint_min_, this->cooling_setpoint_max_);
   if (this->water_temps_swapped_) {
     ESP_LOGCONFIG(TAG, "  Water Temps Swapped: yes (EWT/LWT labels, COP heat registers, approach temp corrected)");
@@ -549,20 +551,20 @@ void WaterFurnaceAurora::start_setup_detect_() {
   uint16_t addrs[20];
   size_t addrs_len = 0;
   
-  if (!this->axb_override_) addrs[addrs_len++] = registers::AXB_INSTALLED;
+  if (!this->axb_override_.has_value()) addrs[addrs_len++] = registers::AXB_INSTALLED;
   addrs[addrs_len++] = registers::AXB_VERSION;
   addrs[addrs_len++] = registers::THERMOSTAT_INSTALLED;
   addrs[addrs_len++] = registers::THERMOSTAT_VERSION;
-  if (!this->iz2_override_) addrs[addrs_len++] = registers::IZ2_INSTALLED;
+  if (!this->iz2_override_.has_value()) addrs[addrs_len++] = registers::IZ2_INSTALLED;
   addrs[addrs_len++] = registers::IZ2_VERSION;
-  if (!this->iz2_zones_override_) addrs[addrs_len++] = registers::IZ2_NUM_ZONES;
+  if (!this->iz2_zones_override_.has_value()) addrs[addrs_len++] = registers::IZ2_NUM_ZONES;
   addrs[addrs_len++] = registers::DIP_SWITCH_STATUS;
   addrs[addrs_len++] = registers::BLOWER_TYPE;
   addrs[addrs_len++] = registers::ENERGY_MONITOR;
   addrs[addrs_len++] = registers::PUMP_TYPE;
   addrs[addrs_len++] = registers::AXB_INPUTS;  // For AXB accessory relay 2 detection
   
-  if (!this->vs_drive_override_) {
+  if (!this->vs_drive_override_.has_value()) {
     addrs[addrs_len++] = registers::ABC_PROGRAM;      // ABC program version (4 regs)
     addrs[addrs_len++] = registers::ABC_PROGRAM + 1;
     addrs[addrs_len++] = registers::ABC_PROGRAM + 2;
@@ -591,19 +593,22 @@ bool WaterFurnaceAurora::detect_looks_unready_(const RegisterMap &result) const 
     return val != nullptr && *val == 0;
   };
 
-  if (!this->axb_override_) {
+  if (!this->axb_override_.has_value()) {
     const uint16_t *axb = reg_find(result, registers::AXB_INSTALLED);
     if (axb != nullptr && *axb != COMPONENT_NOT_INSTALLED &&
         *axb != COMPONENT_UNSUPPORTED && version_is_zero(registers::AXB_VERSION))
       return true;
-  } else if (this->has_axb_ && version_is_zero(registers::AXB_VERSION)) {
-    // Overridden AXB still wants a real version read: AXB_VERSION is requested
-    // even when AXB_INSTALLED is skipped, so an overridden install can be
-    // caught unready just like a detected one.
+  } else if (*this->axb_override_ && version_is_zero(registers::AXB_VERSION)) {
+    // Forced AXB still wants a real version read: AXB_VERSION is requested
+    // even when AXB_INSTALLED is skipped, so a forced install can be caught
+    // unready just like a detected one.
     return true;
   }
 
-  if (!this->awl_thermostat_override_) {
+  // An explicit thermostat profile means the user already decided the
+  // thermostat path; a v0.00 read is expected (HydroStat firmware) and must
+  // not stall boot for the full retry budget.
+  if (!this->thermostat_profile_forced()) {
     const uint16_t *tstat = reg_find(result, registers::THERMOSTAT_INSTALLED);
     if (tstat != nullptr && *tstat != COMPONENT_NOT_INSTALLED &&
         *tstat != COMPONENT_UNSUPPORTED &&
@@ -611,12 +616,12 @@ bool WaterFurnaceAurora::detect_looks_unready_(const RegisterMap &result) const 
       return true;
   }
 
-  if (!this->iz2_override_) {
+  if (!this->iz2_override_.has_value()) {
     const uint16_t *iz2 = reg_find(result, registers::IZ2_INSTALLED);
     if (iz2 != nullptr && *iz2 != COMPONENT_NOT_INSTALLED &&
         *iz2 != COMPONENT_UNSUPPORTED && version_is_zero(registers::IZ2_VERSION))
       return true;
-  } else if (this->has_iz2_ && version_is_zero(registers::IZ2_VERSION)) {
+  } else if (*this->iz2_override_ && version_is_zero(registers::IZ2_VERSION)) {
     return true;
   }
 
@@ -665,7 +670,7 @@ void WaterFurnaceAurora::process_setup_detect_response_(const protocol::ParsedRe
   }
 
   // Detect AXB
-  if (!this->axb_override_) {
+  if (!this->axb_override_.has_value()) {
     const uint16_t *val = reg_find(result, registers::AXB_INSTALLED);
     if (val) {
       // Match upstream gem: only value 3 ("removed") means absent.
@@ -677,30 +682,37 @@ void WaterFurnaceAurora::process_setup_detect_response_(const protocol::ParsedRe
       ESP_LOGD(TAG, "AXB reg %d = %d (0x%04X) -> %s", registers::AXB_INSTALLED, *val, *val,
                this->has_axb_ ? "present" : "absent");
     }
+  } else {
+    this->has_axb_ = *this->axb_override_;
+    ESP_LOGD(TAG, "AXB forced %s", this->has_axb_ ? "present" : "absent");
   }
   
   // Detect IZ2
-  if (!this->iz2_override_) {
+  if (!this->iz2_override_.has_value()) {
     const uint16_t *val = reg_find(result, registers::IZ2_INSTALLED);
     if (val) {
       this->has_iz2_ = (*val != COMPONENT_NOT_INSTALLED && *val != COMPONENT_UNSUPPORTED);
       ESP_LOGD(TAG, "IZ2 reg %d = %d -> %s", registers::IZ2_INSTALLED, *val,
                this->has_iz2_ ? "present" : "absent");
     }
+  } else {
+    this->has_iz2_ = *this->iz2_override_;
+    ESP_LOGD(TAG, "IZ2 forced %s", this->has_iz2_ ? "present" : "absent");
   }
   
   // IZ2 zone count
-  if (!this->iz2_zones_override_) {
-    if (this->has_iz2_) {
-      const uint16_t *val = reg_find(result, registers::IZ2_NUM_ZONES);
-      if (val) {
-        this->num_iz2_zones_ = std::min(static_cast<uint8_t>(*val), static_cast<uint8_t>(MAX_IZ2_ZONES));
-        ESP_LOGD(TAG, "IZ2 zones: %d", this->num_iz2_zones_);
-      }
-    } else {
-      // A re-detect that finds no IZ2 must not keep zones from an earlier one.
-      this->num_iz2_zones_ = 0;
+  if (this->iz2_zones_override_.has_value()) {
+    this->num_iz2_zones_ = *this->iz2_zones_override_;
+    ESP_LOGD(TAG, "IZ2 zones forced: %d", this->num_iz2_zones_);
+  } else if (this->has_iz2_) {
+    const uint16_t *val = reg_find(result, registers::IZ2_NUM_ZONES);
+    if (val) {
+      this->num_iz2_zones_ = std::min(static_cast<uint8_t>(*val), static_cast<uint8_t>(MAX_IZ2_ZONES));
+      ESP_LOGD(TAG, "IZ2 zones: %d", this->num_iz2_zones_);
     }
+  } else {
+    // A re-detect that finds no IZ2 must not keep zones from an earlier one.
+    this->num_iz2_zones_ = 0;
   }
   
   // Thermostat installed — match gem thermostat? => reg 800 != 3
@@ -785,7 +797,7 @@ void WaterFurnaceAurora::process_setup_detect_response_(const protocol::ParsedRe
 
   // VS Drive detection via ABC program
   bool vs_detected_from_program = false;
-  if (!this->vs_drive_override_) {
+  if (!this->vs_drive_override_.has_value()) {
     // Stack-allocated array — no heap allocation needed (setup runs once).
     uint16_t prog_buf[4];
     size_t prog_count = 0;
@@ -807,8 +819,12 @@ void WaterFurnaceAurora::process_setup_detect_response_(const protocol::ParsedRe
     }
   }
   
+  if (this->vs_drive_override_.has_value()) {
+    this->has_vs_drive_ = *this->vs_drive_override_;
+  }
+
   // If VS not detected from program and not overridden, probe VS registers
-  if (!this->vs_drive_override_ && !this->has_vs_drive_) {
+  if (!this->vs_drive_override_.has_value() && !this->has_vs_drive_) {
     this->transition_(State::SETUP_DETECT_VS);
     return;
   }
@@ -868,17 +884,17 @@ void WaterFurnaceAurora::finish_setup_() {
   
   ESP_LOGI(TAG, "Setup complete:");
   ESP_LOGI(TAG, "  AXB: %s%s (v%.2f)", this->has_axb_ ? "yes" : "no",
-           this->axb_override_ ? " (override)" : "", this->axb_version_);
+           this->axb_override_.has_value() ? " (forced)" : "", this->axb_version_);
   ESP_LOGI(TAG, "  VS Drive: %s%s", this->has_vs_drive_ ? "yes" : "no",
-           this->vs_drive_override_ ? " (override)" : "");
+           this->vs_drive_override_.has_value() ? " (forced)" : "");
   ESP_LOGI(TAG, "  IZ2: %s%s (v%.2f, %d zones)", this->has_iz2_ ? "yes" : "no",
-           this->iz2_override_ ? " (override)" : "",
+           this->iz2_override_.has_value() ? " (forced)" : "",
            this->iz2_version_, this->num_iz2_zones_);
-  ESP_LOGI(TAG, "  Tstat: v%.2f installed=%s awl_thermostat=%s%s",
+  ESP_LOGI(TAG, "  Tstat: v%.2f installed=%s awl_thermostat=%s profile=%s",
            this->thermostat_version_,
            this->has_thermostat_ ? "yes" : "no",
            this->awl_thermostat() ? "yes" : "no",
-           this->awl_thermostat_override_ ? " (override)" : "");
+           this->get_thermostat_profile_string());
   ESP_LOGI(TAG, "  AWL communicating: %s (thermostat=%s iz2=%s)",
            this->awl_communicating() ? "yes" : "no",
            this->awl_thermostat() ? "yes" : "no",
