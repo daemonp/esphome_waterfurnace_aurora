@@ -1116,6 +1116,9 @@ class WaterFurnaceAurora : public PollingComponent, public uart::UARTDevice
   // Cached fault history string — reused across slow-tier poll cycles
   // to avoid heap allocation in loop(). Only rebuilt when content changes.
   std::string cached_fault_history_;
+  // One-shot read of registers 601-699: true at boot (so the summary is populated
+  // on the first poll) and after Clear Fault History.
+  bool fault_history_refresh_{true};
 };
 
 }  // namespace waterfurnace_aurora

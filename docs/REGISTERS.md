@@ -78,7 +78,7 @@ Fast-tier data includes everything that changes in real-time during operation. M
 | 412 | Energy Monitor Level |
 | 413 | Pump Type |
 | 483 | IZ2 Zone Count |
-| 601-699 | Fault History (up to 10 faults) |
+| 601-699 | Fault History (lifetime count per fault code; 601 = E1) |
 | 800-801 | Thermostat Installed / Version |
 | 806-807 | AXB Installed / Version |
 | 812-813 | IZ2 Installed / Version |

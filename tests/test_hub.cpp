@@ -32,6 +32,10 @@ struct TestableHub : public WaterFurnaceAurora {
   bool ecm_blower() const { return this->is_ecm_blower(); }
   bool vs_pump() const { return this->is_vs_pump(); }
   bool awl_axb_controls() const { return this->awl_axb(); }
+  bool fault_refresh() const { return this->fault_history_refresh_; }
+  void set_poll_tier_counter(uint8_t value) { this->poll_tier_counter_ = value; }
+  void force_finish_poll_cycle() { this->finish_poll_cycle_(); }
+  void drain_pending_writes() { this->pending_writes_len_ = 0; }
 };
 
 // Helper kept for call-site readability after a send.
@@ -556,6 +560,88 @@ TEST_CASE("fault history timeout chains to dealer info read", "[hub][state][chai
   REQUIRE(hub.get_response_frame_len() > 0);
   REQUIRE(hub.get_dealer_info_read());
   REQUIRE(dealer_address_1.has_state_);
+}
+
+TEST_CASE("fault history summary uses register address as the code", "[hub][fault_history]") {
+  TestableHub hub;
+  text_sensor::TextSensor fault_history;
+  hub.set_fault_history_sensor(&fault_history);
+  set_millis(0);
+  drive_setup(hub);
+  REQUIRE(hub.is_setup_complete());
+
+  auto feed_history = [&hub](const std::vector<std::pair<uint16_t, uint16_t>> &vals) {
+    hub.force_fault_history_read();
+    hub.mock_get_transmitted();
+    hub.set_state_waiting_response();
+    hub.set_tx_complete_time(0);
+    hub.mock_receive(make_response_41(vals));
+    hub.loop();
+  };
+
+  std::vector<std::pair<uint16_t, uint16_t>> vals;
+  for (uint16_t i = 0; i < 99; i++) vals.emplace_back(registers::FAULT_HISTORY_START + i, 0);
+  vals[3].second = 3;    // 604 -> E4, count 3
+  vals[98].second = 100; // 699 -> E99, count 100 (old decoder dropped this)
+
+  feed_history(vals);
+  REQUIRE(fault_history.has_state_);
+  REQUIRE(fault_history.state == "E4 x3 (Freeze Detect FP2); E99 x100 (System Reset)");
+
+  SECTION("identical history is not republished") {
+    int publishes = fault_history.publish_count_;
+    feed_history(vals);
+    REQUIRE(fault_history.publish_count_ == publishes);
+  }
+}
+
+TEST_CASE("fault history refresh lifecycle", "[hub][fault_history]") {
+  TestableHub hub;
+  text_sensor::TextSensor fault_history;
+  hub.set_fault_history_sensor(&fault_history);
+  set_millis(0);
+  drive_setup(hub);
+  hub.set_poll_tier_counter(1);  // not a slow-tier cycle; only the flag can trigger
+
+  // Pending after boot so the summary fills on the first poll cycle.
+  REQUIRE(hub.fault_refresh());
+  hub.mock_get_transmitted();
+  hub.force_finish_poll_cycle();
+  auto tx = hub.mock_get_transmitted();
+  REQUIRE(tx.size() > 0);
+  REQUIRE(tx[1] == 0x41);
+  REQUIRE_FALSE(hub.fault_refresh());
+
+  // Clear Fault History re-arms the one-shot read.
+  REQUIRE(hub.clear_fault_history());
+  REQUIRE(hub.fault_refresh());
+
+  // A queued Clear write must drain first: no fault read while it is pending.
+  hub.force_finish_poll_cycle();
+  REQUIRE(hub.pending_writes() > 0);
+  REQUIRE(hub.mock_get_transmitted().empty());
+
+  // Once drained, the next cycle reads immediately rather than waiting 5 minutes.
+  hub.drain_pending_writes();
+  hub.force_finish_poll_cycle();
+  tx = hub.mock_get_transmitted();
+  REQUIRE(tx.size() > 0);
+  REQUIRE(tx[1] == 0x41);
+  REQUIRE_FALSE(hub.fault_refresh());
+
+  SECTION("slow tier still polls after the one-shot is consumed") {
+    hub.set_poll_tier_counter(60);
+    hub.force_finish_poll_cycle();
+    tx = hub.mock_get_transmitted();
+    REQUIRE(tx.size() > 0);
+    REQUIRE(tx[1] == 0x41);
+  }
+
+  SECTION("non-slow cycle after the one-shot does not re-read") {
+    hub.set_poll_tier_counter(1);
+    hub.force_finish_poll_cycle();
+    REQUIRE(hub.mock_get_transmitted().empty());
+  }
 }
 
 // Helper: drive a hub through the full setup sequence (ID + detect + VS probe).
