@@ -99,3 +99,9 @@ sensor:
       name: "New Profile Heating Setpoint"
     cooling_setpoint:
       name: "New Profile Cooling Setpoint"
+
+text_sensor:
+  - platform: waterfurnace_aurora
+    aurora_id: aurora_new
+    hardware_config:
+      name: "Hardware Config"
