@@ -17,7 +17,12 @@ void AuroraClimate::setup() {
   // ClimateTraits::set_supported_custom_fan_modes() was deprecated in 2026.5.0
   // and removed in 2026.11.0; the Climate entity method stores them and wires
   // them into get_traits() automatically.
-  this->set_supported_custom_fan_modes({CUSTOM_FAN_MODE_INTERMITTENT});
+  // The HydroStat water-to-water profile has no fan setting: its ABC blower
+  // output still switches, and accessory relays can follow it, so a fan write
+  // could hold that output on. Skip the custom mode there.
+  if (this->parent_ == nullptr || this->parent_->supports_fan_modes()) {
+    this->set_supported_custom_fan_modes({CUSTOM_FAN_MODE_INTERMITTENT});
+  }
 
   // Defer listener registration until hardware detection completes,
   // because is_iz2_mode_() depends on the result of has_iz2() detection.
@@ -66,8 +71,14 @@ climate::ClimateTraits AuroraClimate::traits() {
   // Supported modes from registers.rb HEATING_MODE
   // Note: DRY is not a selectable Aurora mode — active dehumidification is automatic
   // based on humidistat settings. CLIMATE_ACTION_DRYING shows when it's happening.
+  // A HydroStat water-to-water profile has no Auto: Off, Heat, Cool and E-Heat only.
+  // IZ2 zones keep the full set (their writes use per-zone registers).
+  const bool hydrostat = this->parent_ != nullptr && !this->is_iz2_mode_() &&
+                         this->parent_->is_hydrostat_profile();
   traits.add_supported_mode(climate::CLIMATE_MODE_OFF);
-  traits.add_supported_mode(climate::CLIMATE_MODE_HEAT_COOL);  // Auto
+  if (!hydrostat) {
+    traits.add_supported_mode(climate::CLIMATE_MODE_HEAT_COOL);  // Auto
+  }
   traits.add_supported_mode(climate::CLIMATE_MODE_COOL);
   traits.add_supported_mode(climate::CLIMATE_MODE_HEAT);
   
@@ -75,8 +86,12 @@ climate::ClimateTraits AuroraClimate::traits() {
   // Auto and On (Continuous) are built-in ESPHome fan modes.
   // Intermittent is a WaterFurnace-specific mode exposed as a custom fan mode string,
   // registered in setup() via Climate::set_supported_custom_fan_modes().
-  traits.add_supported_fan_mode(climate::CLIMATE_FAN_AUTO);
-  traits.add_supported_fan_mode(climate::CLIMATE_FAN_ON);  // Continuous
+  // Skipped on the hydrostat profile: no blower, and 12621 has no known HydroStat
+  // meaning. The Fan Mode sensor still reports what the board holds.
+  if (!hydrostat) {
+    traits.add_supported_fan_mode(climate::CLIMATE_FAN_AUTO);
+    traits.add_supported_fan_mode(climate::CLIMATE_FAN_ON);  // Continuous
+  }
   
   // Presets - use BOOST for emergency heat (there's no CLIMATE_PRESET_EMERGENCY_HEAT)
   traits.add_supported_preset(climate::CLIMATE_PRESET_NONE);
@@ -129,16 +144,21 @@ void AuroraClimate::control(const climate::ClimateCall &call) {
 
   // Handle mode change
   if (call.get_mode().has_value()) {
-    HeatingMode aurora_mode;
-    if (!esphome_to_aurora_mode(*call.get_mode(), aurora_mode)) {
-      ESP_LOGW(TAG, "Unsupported mode for zone %d", this->zone_);
-      return;
-    }
-    bool ok = this->is_iz2_mode_()
-                  ? this->parent_->set_zone_hvac_mode(this->zone_, aurora_mode)
-                  : this->parent_->set_hvac_mode(aurora_mode);
-    if (ok) {
-      this->mode = *call.get_mode();
+    if (!this->is_iz2_mode_() && this->parent_->is_hydrostat_profile() &&
+        *call.get_mode() == climate::CLIMATE_MODE_HEAT_COOL) {
+      ESP_LOGW(TAG, "Zone %d: HydroStat has no Auto mode; ignoring Heat/Cool", this->zone_);
+    } else {
+      HeatingMode aurora_mode;
+      if (!esphome_to_aurora_mode(*call.get_mode(), aurora_mode)) {
+        ESP_LOGW(TAG, "Unsupported mode for zone %d", this->zone_);
+        return;
+      }
+      bool ok = this->is_iz2_mode_()
+                    ? this->parent_->set_zone_hvac_mode(this->zone_, aurora_mode)
+                    : this->parent_->set_hvac_mode(aurora_mode);
+      if (ok) {
+        this->mode = *call.get_mode();
+      }
     }
   }
 
@@ -367,8 +387,9 @@ void AuroraClimate::update_state_() {
         }
       }
 
-      // Update fan mode (skip during fan cooldown)
-      if (!this->parent_->fan_cooldown_active()) {
+      // Update fan mode (skip during fan cooldown, and on the hydrostat profile,
+      // which has no fan controls; the Fan Mode sensor still publishes the register)
+      if (this->parent_->supports_fan_modes() && !this->parent_->fan_cooldown_active()) {
         FanMode aurora_fan = this->parent_->get_fan_mode();
         auto builtin = aurora_to_esphome_fan(aurora_fan);
         if (builtin.has_value()) {
@@ -405,7 +426,9 @@ void AuroraClimate::update_state_() {
       this->action = climate::CLIMATE_ACTION_HEATING;
     } else if (dehumidifying) {
       this->action = climate::CLIMATE_ACTION_DRYING;
-    } else if (blower) {
+    } else if (blower && !this->parent_->is_hydrostat_profile()) {
+      // A water-to-water unit has no blower: its ABC blower output switches the
+      // load pump and accessory relays around a call, so Fan Only would be wrong.
       this->action = climate::CLIMATE_ACTION_FAN;
     } else {
       this->action = climate::CLIMATE_ACTION_IDLE;

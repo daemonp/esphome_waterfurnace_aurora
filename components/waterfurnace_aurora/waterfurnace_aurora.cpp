@@ -2335,6 +2335,10 @@ bool WaterFurnaceAurora::set_hvac_mode(HeatingMode mode) {
              this->thermostat_version_);
     return false;
   }
+  if (mode == HeatingMode::AUTO && this->is_hydrostat_profile()) {
+    ESP_LOGW(TAG, "Ignoring Auto mode write — a HydroStat has Off, Heat, Cool and E-Heat");
+    return false;
+  }
   this->write_register(registers::HEATING_MODE_WRITE, static_cast<uint16_t>(mode));
   this->hvac_mode_ = mode;  // Optimistic update — prevents stale read-back during cooldown
   this->last_mode_write_ = millis();
@@ -2347,6 +2351,10 @@ bool WaterFurnaceAurora::set_fan_mode(FanMode mode) {
              "Ignoring fan mode write — no AWL communicating thermostat "
              "(dry-contact / Tstat v%.2f)",
              this->thermostat_version_);
+    return false;
+  }
+  if (this->is_hydrostat_profile()) {
+    ESP_LOGW(TAG, "Ignoring fan mode write — a HydroStat has no fan setting");
     return false;
   }
   this->write_register(registers::FAN_MODE_WRITE, static_cast<uint16_t>(mode));

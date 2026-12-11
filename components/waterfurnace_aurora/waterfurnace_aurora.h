@@ -595,6 +595,17 @@ class WaterFurnaceAurora : public PollingComponent, public uart::UARTDevice
   bool thermostat_profile_forced() const {
     return this->thermostat_profile_ != ThermostatProfile::AUTO;
   }
+  /// HydroStat water-to-water profile. A HydroStat offers Off, Heat, Cool and
+  /// E-Heat (IG2526EW): it has no Auto mode and no fan setting. Its ABC blower
+  /// output still switches, and accessory relays can follow it, so a fan-mode
+  /// write could hold that output on. Both controls stay off this profile.
+  bool is_hydrostat_profile() const {
+    return this->thermostat_profile_ == ThermostatProfile::HYDROSTAT;
+  }
+  /// Auto (Heat/Cool) mode is offered everywhere except the HydroStat profile.
+  bool supports_auto_mode() const { return !this->is_hydrostat_profile(); }
+  /// Fan modes are offered everywhere except the HydroStat profile.
+  bool supports_fan_modes() const { return !this->is_hydrostat_profile(); }
   const char *get_thermostat_profile_string() const {
     switch (this->thermostat_profile_) {
       case ThermostatProfile::AWL:

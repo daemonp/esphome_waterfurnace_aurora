@@ -32,6 +32,9 @@ struct TestableHub : public WaterFurnaceAurora {
   bool ecm_blower() const { return this->is_ecm_blower(); }
   bool vs_pump() const { return this->is_vs_pump(); }
   bool awl_axb_controls() const { return this->awl_axb(); }
+  bool hydrostat_profile() const { return this->is_hydrostat_profile(); }
+  bool auto_mode_supported() const { return this->supports_auto_mode(); }
+  bool fan_modes_supported() const { return this->supports_fan_modes(); }
   void set_needs_redetect(bool value) { this->needs_redetect_ = value; }
   void force_finish_setup() { this->finish_setup_(); }
   bool fault_refresh() const { return this->fault_history_refresh_; }
@@ -2174,6 +2177,53 @@ TEST_CASE("Thermostat profiles force the control path", "[hub][awl][profile]") {
     set_millis(0);
     drive_setup_thermostat(hub, 0, 306);
     REQUIRE(hub.has_awl_thermostat_controls());
+  }
+
+  SECTION("hydrostat refuses Auto and fan-mode writes") {
+    TestableHub hub;
+    hub.set_thermostat_profile(ThermostatProfile::HYDROSTAT);
+    set_millis(0);
+    drive_setup_thermostat(hub, 0, 206);  // installed, v2.06
+    REQUIRE(hub.is_setup_complete());
+
+    REQUIRE(hub.hydrostat_profile());
+    REQUIRE_FALSE(hub.auto_mode_supported());
+    REQUIRE_FALSE(hub.fan_modes_supported());
+
+    REQUIRE_FALSE(hub.set_hvac_mode(HeatingMode::AUTO));
+    REQUIRE_FALSE(hub.set_fan_mode(FanMode::CONTINUOUS));
+    REQUIRE_FALSE(hub.set_fan_mode(FanMode::AUTO));
+    REQUIRE(hub.pending_writes() == 0);
+
+    // The modes a HydroStat does have still write.
+    REQUIRE(hub.set_hvac_mode(HeatingMode::HEAT));
+    REQUIRE(hub.pending_writes() == 1);  // one queued write per address
+    REQUIRE(hub.pending_write(0).first == registers::HEATING_MODE_WRITE);
+    REQUIRE(hub.pending_write(0).second == static_cast<uint16_t>(HeatingMode::HEAT));
+    REQUIRE(hub.set_hvac_mode(HeatingMode::EHEAT));
+    REQUIRE(hub.pending_writes() == 1);
+    REQUIRE(hub.pending_write(0).second == static_cast<uint16_t>(HeatingMode::EHEAT));
+    REQUIRE(hub.set_hvac_mode(HeatingMode::OFF));
+    REQUIRE(hub.pending_write(0).second == 0);
+  }
+
+  SECTION("awl profile keeps Auto and fan-mode writes") {
+    TestableHub hub;
+    hub.set_thermostat_profile(ThermostatProfile::AWL);
+    set_millis(0);
+    drive_setup_thermostat(hub, 0, 406);  // installed, v4.06
+
+    REQUIRE_FALSE(hub.hydrostat_profile());
+    REQUIRE(hub.auto_mode_supported());
+    REQUIRE(hub.fan_modes_supported());
+
+    REQUIRE(hub.set_hvac_mode(HeatingMode::AUTO));
+    REQUIRE(hub.pending_write(0).first == registers::HEATING_MODE_WRITE);
+    REQUIRE(hub.pending_write(0).second == static_cast<uint16_t>(HeatingMode::AUTO));
+    REQUIRE(hub.set_fan_mode(FanMode::CONTINUOUS));
+    REQUIRE(hub.pending_writes() == 2);
+    REQUIRE(hub.pending_write(1).first == registers::FAN_MODE_WRITE);
+    REQUIRE(hub.pending_write(1).second == static_cast<uint16_t>(FanMode::CONTINUOUS));
   }
 }
 

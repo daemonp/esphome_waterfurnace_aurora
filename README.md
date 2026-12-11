@@ -184,6 +184,8 @@ waterfurnace_aurora:
 | `hydrostat` | forced on | 80-130 °F | 40-85 °F |
 | `dry_contact` | forced off | 40-90 °F | 54-99 °F |
 
+`hydrostat` also drops the controls a HydroStat does not have: the climate entity offers Off, Heat and Cool (no Auto), and no fan modes, and the hub refuses an Auto (12606) or fan-mode (12621) write if anything sends one anyway. A HydroStat has Off, Heat, Cool and E-Heat, so Emergency Heat stays as the Boost preset. Its ABC blower output still switches to run the load pump and accessory relays, so those two writes are blocked rather than guessed at; the Fan Mode and Blower sensor entities still report what the board holds.
+
 The HydroStat manual says 80-140 °F heating, but those water-to-water units cap at 130 °F; set `overrides.heating_setpoint.max: 140` if your unit accepts it. The ranges apply to reads, writes and the dial. IZ2 zone entities keep their original 40-99 °F dial and 40-90 / 54-99 °F write checks.
 
 **Legacy flat keys** still work as aliases: `has_axb`, `has_vs_drive`, `has_iz2`, `num_iz2_zones`, `has_awl_thermostat`, `water_temps_swapped`, `heating_setpoint_min/max`, and `cooling_setpoint_min/max`. `has_awl_thermostat: true` maps to `thermostat: awl`; `false` maps to `thermostat: dry_contact`. Do not set a legacy key and its `overrides` equivalent at the same time.
