@@ -161,6 +161,12 @@ void WaterFurnaceAurora::process_response_() {
   if (resp.is_error) {
     ESP_LOGW(TAG, "Error response (func 0x%02X, code 0x%02X) for request type %d",
              resp.function_code, resp.error_code, static_cast<int>(this->pending_request_));
+    if (this->pending_request_ == PendingRequest::POLL_FAULT_HISTORY) {
+      // An explicit error frame (e.g. unsupported function) means the board did
+      // answer: do not spend the retry budget on it, leave the slow tier to try
+      // again later.
+      this->fault_history_retries_ = 0;
+    }
     // On error during setup, go to backoff
     if (this->pending_request_ == PendingRequest::SETUP_ID ||
         this->pending_request_ == PendingRequest::SETUP_DETECT ||
@@ -259,8 +265,18 @@ void WaterFurnaceAurora::handle_timeout_() {
     this->error_backoff_until_ = millis() + ERROR_BACKOFF_MS;
     this->transition_(State::ERROR_BACKOFF);
   } else if (this->pending_request_ == PendingRequest::POLL_FAULT_HISTORY) {
-    // Fault history read failure — not critical, skip this cycle
-    ESP_LOGW(TAG, "Fault history read timed out (no response from ABC for func 0x41)");
+    // Fault history read failure — not critical, but retry promptly a few times
+    // before falling back to the slow tier: a boot straight after an update, or
+    // another tool on the bus, can miss the answer and leave the sensor Unknown.
+    if (this->fault_history_retries_ < MAX_FAULT_HISTORY_RETRIES) {
+      this->fault_history_retries_++;
+      this->fault_history_refresh_ = true;
+      ESP_LOGW(TAG, "Fault history read timed out (retry %d/%d)",
+               this->fault_history_retries_, MAX_FAULT_HISTORY_RETRIES);
+    } else {
+      this->fault_history_retries_ = 0;
+      ESP_LOGW(TAG, "Fault history read timed out (no response from ABC for func 0x41)");
+    }
     // Chain to dealer info if needed, otherwise go idle
     if (!this->dealer_info_read_ && this->has_any_dealer_sensor_()) {
       this->start_dealer_info_read_();
@@ -1441,6 +1457,7 @@ void WaterFurnaceAurora::start_fault_history_read_() {
 
 void WaterFurnaceAurora::process_fault_history_response_(const protocol::ParsedResponse &resp) {
   ESP_LOGD(TAG, "Fault history response received (%d register values)", resp.registers.size());
+  this->fault_history_retries_ = 0;  // a good read clears the retry budget
   // Publish individual fault counters (E1-E99)
   // Each register value is the count of how many times that fault occurred.
   // Register 601 = E1, 602 = E2, ..., 699 = E99.
@@ -2603,8 +2620,10 @@ bool WaterFurnaceAurora::clear_fault_history() {
   ESP_LOGI(TAG, "Clearing fault history");
   this->write_register(registers::CLEAR_FAULT_HISTORY, registers::CLEAR_FAULT_MAGIC);
   // Refresh the summary once the Clear write drains instead of waiting for the
-  // next slow-tier poll (up to 5 minutes).
+  // next slow-tier poll (up to 5 minutes). The read after a Clear gets a fresh
+  // retry budget, even if a retry was already in flight.
   this->fault_history_refresh_ = true;
+  this->fault_history_retries_ = 0;
   return true;
 }
 

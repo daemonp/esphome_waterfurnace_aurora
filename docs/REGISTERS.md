@@ -214,5 +214,7 @@ Fast-tier data includes everything that changes in real-time during operation. M
 | 21 | Low Loop Pressure |
 | 22 | Communicating ECM Error |
 | 41-61 | VS Drive Faults |
-| 71-74 | EEV2 Faults |
+| 71-78 | EEV2 Faults (71-74 in the gem, 75-78 on R-454B AID Tools) |
+| 81-82 | Refrigerant sensor board (ASB): leak detect, sensor problem |
+| 97 | Invalid Config |
 | 99 | System Reset |

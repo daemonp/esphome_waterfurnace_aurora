@@ -121,6 +121,21 @@ TEST_CASE("get_fault_description", "[registers][fault]") {
     REQUIRE(std::string(get_fault_description(100)) == "Unknown Fault");
     REQUIRE(std::string(get_fault_description(255)) == "Unknown Fault");
   }
+
+  SECTION("R-454B codes from the AID Tool list") {
+    // A 7 Series AID Tool names the EEV2 block at 75-78 and the refrigerant
+    // sensor board at 81/82; the gem keeps the older 71-74 numbering.
+    REQUIRE(std::string(get_fault_description(75)) == "Loss of Charge");
+    REQUIRE(std::string(get_fault_description(76)) == "Suction Temperature Sensor");
+    REQUIRE(std::string(get_fault_description(77)) == "Leaving Air Temperature Sensor");
+    REQUIRE(std::string(get_fault_description(78)) == "Maximum Operating Pressure");
+    REQUIRE(std::string(get_fault_description(81)) == "ASB Leak Detect");
+    REQUIRE(std::string(get_fault_description(82)) == "ASB Sensor Problem");
+    REQUIRE(std::string(get_fault_description(97)) == "Invalid Config");
+    // The older numbering still resolves.
+    REQUIRE(std::string(get_fault_description(71)) == "Loss of Charge");
+    REQUIRE(std::string(get_fault_description(74)) == "Maximum Operating Pressure");
+  }
 }
 
 TEST_CASE("format_hardware_summary", "[registers][hardware_config]") {

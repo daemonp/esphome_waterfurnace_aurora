@@ -35,6 +35,8 @@ struct TestableHub : public WaterFurnaceAurora {
   void set_needs_redetect(bool value) { this->needs_redetect_ = value; }
   void force_finish_setup() { this->finish_setup_(); }
   bool fault_refresh() const { return this->fault_history_refresh_; }
+  uint8_t fault_retries() const { return this->fault_history_retries_; }
+  static constexpr uint8_t max_fault_retries() { return MAX_FAULT_HISTORY_RETRIES; }
   void set_poll_tier_counter(uint8_t value) { this->poll_tier_counter_ = value; }
   void force_finish_poll_cycle() { this->finish_poll_cycle_(); }
   void drain_pending_writes() { this->pending_writes_len_ = 0; }
@@ -562,6 +564,78 @@ TEST_CASE("fault history timeout chains to dealer info read", "[hub][state][chai
   REQUIRE(hub.get_response_frame_len() > 0);
   REQUIRE(hub.get_dealer_info_read());
   REQUIRE(dealer_address_1.has_state_);
+}
+
+TEST_CASE("fault history retries ride the poll cycle and reset on success", "[hub][fault][retry]") {
+  TestableHub hub;
+  text_sensor::TextSensor fault_history;
+  hub.set_fault_history_sensor(&fault_history);
+  set_millis(0);
+  drive_setup(hub);
+  REQUIRE(hub.is_setup_complete());
+  REQUIRE(hub.fault_refresh());  // the boot read is still pending
+
+  // One non-slow poll cycle: finish_poll_cycle_() dispatches the fault read when
+  // the refresh flag is set, otherwise it goes idle.
+  auto poll_cycle = [&](uint32_t t, uint8_t tier) {
+    hub.set_poll_tier_counter(tier);
+    set_millis(t);
+    hub.force_finish_poll_cycle();
+  };
+  auto fail_read = [&](uint32_t t) {
+    hub.set_state_waiting_response();
+    hub.set_tx_complete_time(t);
+    set_millis(t + WaterFurnaceAurora::RESPONSE_TIMEOUT_MS + 1);
+    hub.loop();
+  };
+
+  // Cycle 1 dispatches the boot read; the reply never arrives.
+  poll_cycle(0, 1);
+  auto tx = hub.mock_get_transmitted();
+  REQUIRE(tx.size() > 0);
+  REQUIRE(tx[1] == 0x41);
+  fail_read(0);
+  REQUIRE(hub.fault_refresh());
+  REQUIRE(hub.fault_retries() == 1);
+
+  // Retries ride ordinary (non-slow) poll cycles, not only the 60-cycle tier.
+  for (uint8_t i = 2; i <= TestableHub::max_fault_retries(); i++) {
+    poll_cycle(i * 100, i);
+    tx = hub.mock_get_transmitted();
+    REQUIRE(tx.size() > 0);
+    REQUIRE(tx[1] == 0x41);
+    fail_read(i * 100);
+    REQUIRE(hub.fault_retries() == i);
+  }
+  REQUIRE(hub.fault_refresh());
+
+  // One more attempt spends the budget; the cycle after that sends nothing and
+  // rests until the slow tier comes round again.
+  poll_cycle(1000, 4);
+  tx = hub.mock_get_transmitted();
+  REQUIRE(tx.size() > 0);
+  REQUIRE(tx[1] == 0x41);
+  fail_read(1000);
+  REQUIRE_FALSE(hub.fault_refresh());
+  REQUIRE(hub.fault_retries() == 0);
+  poll_cycle(1100, 5);
+  REQUIRE(hub.mock_get_transmitted().empty());
+  REQUIRE_FALSE(fault_history.has_state_);
+
+  // A good reply clears the budget and publishes the summary.
+  hub.force_fault_history_read();
+  REQUIRE(hub.mock_get_transmitted().size() > 0);
+  std::vector<std::pair<uint16_t, uint16_t>> fault_vals;
+  for (uint16_t i = 0; i < 99; i++) {
+    uint16_t addr = registers::FAULT_HISTORY_START + i;
+    fault_vals.emplace_back(addr, addr == 681 ? 3 : 0);  // E81 x3
+  }
+  hub.mock_receive(make_response_41(fault_vals));
+  set_millis(1200);
+  hub.loop();
+  REQUIRE(hub.fault_retries() == 0);
+  REQUIRE(fault_history.has_state_);
+  REQUIRE(fault_history.state == "E81 x3 (ASB Leak Detect)");
 }
 
 TEST_CASE("hardware config summary publishes detected hardware", "[hub][hardware_config]") {

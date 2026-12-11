@@ -1120,6 +1120,11 @@ class WaterFurnaceAurora : public PollingComponent, public uart::UARTDevice
   std::string cached_fault_history_;
   // Last published hardware summary (detected once; re-published after re-detect).
   std::string cached_hardware_summary_;
+  // Prompt retries after a failed read (a boot after an update, or a tool on the
+  // bus, can miss the answer). Bounded so an ABC that ignores func 0x41 is not
+  // re-polled every cycle once the budget is spent.
+  static constexpr uint8_t MAX_FAULT_HISTORY_RETRIES = 3;
+  uint8_t fault_history_retries_{0};
   // One-shot read of registers 601-699: true at boot (so the summary is populated
   // on the first poll) and after Clear Fault History.
   bool fault_history_refresh_{true};

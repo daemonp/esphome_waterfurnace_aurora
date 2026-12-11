@@ -152,10 +152,22 @@ const char *get_fault_description(uint16_t code) {
     case 58: return "High Drive Temp";
     case 59: return "Internal Drive Error";
     case 61: return "Multiple Safe Mode";
+    // EEV2 block. The Ruby gem lists these at 71-74; the AID Tool on an
+    // R-454B 7 Series lists the same descriptions at 75-78, so both ranges
+    // are named and an unrecognised code still shows as its own number.
     case 71: return "Loss of Charge";
     case 72: return "Suction Temperature Sensor";
     case 73: return "Leaving Air Temperature Sensor";
     case 74: return "Maximum Operating Pressure";
+    case 75: return "Loss of Charge";
+    case 76: return "Suction Temperature Sensor";
+    case 77: return "Leaving Air Temperature Sensor";
+    case 78: return "Maximum Operating Pressure";
+    // Refrigerant sensor board (ASB), R-454B units. Names from the AID Tool
+    // fault list: 81 ASB-Leak Detect, 82 ASB-Sensor Prob.
+    case 81: return "ASB Leak Detect";
+    case 82: return "ASB Sensor Problem";
+    case 97: return "Invalid Config";
     case 99: return "System Reset";
     default: return "Unknown Fault";
   }

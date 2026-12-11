@@ -477,7 +477,8 @@ std::string registers_to_string(const uint16_t *regs, size_t count);
 // String Lookup Functions
 // ============================================================================
 
-/// Get fault description from fault code (67 known codes from registers.rb FAULTS).
+/// Get fault description from fault code (55 named codes: the gem's FAULTS table
+/// plus the R-454B names from a 7 Series AID Tool).
 /// Accepts uint16_t to avoid implicit narrowing from register values.
 const char *get_fault_description(uint16_t code);
 
