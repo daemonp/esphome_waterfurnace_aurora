@@ -16,6 +16,24 @@ jobs:
         run: make test
         working-directory: tests
 
+  package-pin:
+    name: Package Pin Substitution
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Package ref must go through component_ref
+        run: |
+          set -eu
+          if ! grep -qE '^  component_ref: ' waterfurnace_aurora.yaml; then
+            echo "waterfurnace_aurora.yaml: missing 'component_ref' substitution"
+            exit 1
+          fi
+          if grep -E '^\s+ref: ' waterfurnace_aurora.yaml | grep -qF -v '${component_ref}'; then
+            echo "waterfurnace_aurora.yaml: external_components ref must be \${component_ref}"
+            exit 1
+          fi
+
   esphome-compile:
     name: ESPHome Compile (${{ matrix.esphome }})
     runs-on: ubuntu-latest
