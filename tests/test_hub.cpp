@@ -35,6 +35,10 @@ struct TestableHub : public WaterFurnaceAurora {
   void set_needs_redetect(bool value) { this->needs_redetect_ = value; }
   void force_finish_setup() { this->finish_setup_(); }
   bool fault_refresh() const { return this->fault_history_refresh_; }
+  void set_cached_setpoints(float heat, float cool) {
+    this->heating_setpoint_ = heat;
+    this->cooling_setpoint_ = cool;
+  }
   uint8_t fault_retries() const { return this->fault_history_retries_; }
   static constexpr uint8_t max_fault_retries() { return MAX_FAULT_HISTORY_RETRIES; }
   void set_poll_tier_counter(uint8_t value) { this->poll_tier_counter_ = value; }
@@ -2171,6 +2175,44 @@ TEST_CASE("Thermostat profiles force the control path", "[hub][awl][profile]") {
     drive_setup_thermostat(hub, 0, 306);
     REQUIRE(hub.has_awl_thermostat_controls());
   }
+}
+
+TEST_CASE("half-degree setpoint requests move one whole degree", "[hub][awl][setpoint]") {
+  TestableHub hub;
+  hub.set_thermostat_profile(ThermostatProfile::HYDROSTAT);
+  hub.set_heating_setpoint_range(80.0f, 130.0f);
+  hub.set_cooling_setpoint_range(40.0f, 85.0f);
+  set_millis(0);
+  drive_setup_thermostat(hub, 0, 206);  // installed, v2.06
+  REQUIRE(hub.is_setup_complete());
+
+  // One 0.5 F tap either way from 125 F reaches 126 or 124, not 125.
+  hub.set_cached_setpoints(125.0f, 45.0f);
+  REQUIRE(hub.set_heating_setpoint(125.49999f));  // the C round trip value
+  REQUIRE(hub.pending_write(0).second == 1260);
+  hub.set_cached_setpoints(125.0f, 45.0f);
+  REQUIRE(hub.set_heating_setpoint(124.5f));
+  REQUIRE(hub.pending_write(0).second == 1240);  // queued write replaced
+
+  // A request nearer a whole degree (a 0.5 C step, for example) rounds as before.
+  hub.set_cached_setpoints(125.0f, 45.0f);
+  REQUIRE(hub.set_heating_setpoint(124.88f));
+  REQUIRE(hub.pending_write(0).second == 1250);
+  REQUIRE(hub.set_heating_setpoint(125.96f));
+  REQUIRE(hub.pending_write(0).second == 1260);
+
+  // The cooling setpoint takes the same path.
+  hub.set_cached_setpoints(125.0f, 45.0f);
+  REQUIRE(hub.set_cooling_setpoint(45.5f));
+  REQUIRE(hub.pending_write(1).second == 460);
+  hub.set_cached_setpoints(125.0f, 45.0f);
+  REQUIRE(hub.set_cooling_setpoint(44.5f));
+  REQUIRE(hub.pending_write(1).second == 440);
+
+  // With no cached reading yet, a plain nearest-degree round still applies.
+  hub.set_cached_setpoints(NAN, NAN);
+  REQUIRE(hub.set_heating_setpoint(125.5f));
+  REQUIRE(hub.pending_write(0).second == 1260);
 }
 
 TEST_CASE("AWL publish accepts valid setpoints and rejects out-of-range", "[hub][awl][publish]") {

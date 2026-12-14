@@ -2265,6 +2265,25 @@ static uint16_t setpoint_tenths_whole_f(float temp_f) {
   return static_cast<uint16_t>(std::lround(temp_f) * 10);
 }
 
+/// Whole-degree hardware with a 0.5 °F request from Home Assistant: a request
+/// half a degree from the current setpoint moves one degree in that direction,
+/// so a single tap is not rounded back to the value it started from. Requests
+/// nearer a whole degree (a °C step, for example) round as before. The °C
+/// round trip can deliver 125.5 F as 125.49999, which is why the window is a
+/// band and not an equality test.
+static uint16_t setpoint_tenths_from(float requested_f, float current_f) {
+  if (!std::isnan(current_f)) {
+    float delta = requested_f - current_f;
+    if (delta >= 0.25f && delta <= 0.75f) {
+      return static_cast<uint16_t>((std::lround(current_f) + 1) * 10);
+    }
+    if (delta <= -0.25f && delta >= -0.75f) {
+      return static_cast<uint16_t>((std::lround(current_f) - 1) * 10);
+    }
+  }
+  return static_cast<uint16_t>(std::lround(requested_f) * 10);
+}
+
 bool WaterFurnaceAurora::set_heating_setpoint(float temp) {
   if (!this->awl_thermostat()) {
     ESP_LOGW(TAG,
@@ -2278,7 +2297,7 @@ bool WaterFurnaceAurora::set_heating_setpoint(float temp) {
              this->heating_setpoint_min_, this->heating_setpoint_max_);
     return false;
   }
-  uint16_t value = setpoint_tenths_whole_f(temp);
+  uint16_t value = setpoint_tenths_from(temp, this->heating_setpoint_);
   this->write_register(registers::HEATING_SETPOINT_WRITE, value);
   // Optimistic update uses the rounded value the thermostat will actually hold,
   // so the UI does not flick back when the write cooldown ends.
@@ -2300,7 +2319,7 @@ bool WaterFurnaceAurora::set_cooling_setpoint(float temp) {
              this->cooling_setpoint_min_, this->cooling_setpoint_max_);
     return false;
   }
-  uint16_t value = setpoint_tenths_whole_f(temp);
+  uint16_t value = setpoint_tenths_from(temp, this->cooling_setpoint_);
   this->write_register(registers::COOLING_SETPOINT_WRITE, value);
   // Optimistic update uses the rounded value the thermostat will actually hold.
   this->cooling_setpoint_ = value / 10.0f;
