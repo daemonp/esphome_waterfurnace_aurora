@@ -60,21 +60,23 @@ void AuroraClimate::dump_config() {
 
 climate::ClimateTraits AuroraClimate::traits() {
   auto traits = climate::ClimateTraits();
+  // A HydroStat water-to-water profile has no Auto: Off, Heat, Cool and E-Heat
+  // only, and no fan or humidity controls (no humidity sensor or humidistat
+  // target). IZ2 zones keep the full set (their writes use per-zone registers).
+  const bool hydrostat = this->is_hydrostat_profile_();
   
   // Feature flags - use add_feature_flags() instead of deprecated set_supports_*() methods
   traits.add_feature_flags(climate::CLIMATE_SUPPORTS_CURRENT_TEMPERATURE);
-  traits.add_feature_flags(climate::CLIMATE_SUPPORTS_CURRENT_HUMIDITY);
-  traits.add_feature_flags(climate::CLIMATE_SUPPORTS_TARGET_HUMIDITY);
+  if (!hydrostat) {
+    traits.add_feature_flags(climate::CLIMATE_SUPPORTS_CURRENT_HUMIDITY);
+    traits.add_feature_flags(climate::CLIMATE_SUPPORTS_TARGET_HUMIDITY);
+  }
   traits.add_feature_flags(climate::CLIMATE_SUPPORTS_TWO_POINT_TARGET_TEMPERATURE);
   traits.add_feature_flags(climate::CLIMATE_SUPPORTS_ACTION);
   
   // Supported modes from registers.rb HEATING_MODE
   // Note: DRY is not a selectable Aurora mode — active dehumidification is automatic
   // based on humidistat settings. CLIMATE_ACTION_DRYING shows when it's happening.
-  // A HydroStat water-to-water profile has no Auto: Off, Heat, Cool and E-Heat only.
-  // IZ2 zones keep the full set (their writes use per-zone registers).
-  const bool hydrostat = this->parent_ != nullptr && !this->is_iz2_mode_() &&
-                         this->parent_->is_hydrostat_profile();
   traits.add_supported_mode(climate::CLIMATE_MODE_OFF);
   if (!hydrostat) {
     traits.add_supported_mode(climate::CLIMATE_MODE_HEAT_COOL);  // Auto
@@ -118,8 +120,11 @@ climate::ClimateTraits AuroraClimate::traits() {
   // Humidity target range — union of humidification (15-50%) and dehumidification (35-65%).
   // HA caches visual min/max from ListEntitiesClimateResponse (sent once at connection),
   // so we advertise the full range. control() clamps to the mode-appropriate sub-range.
-  traits.set_visual_min_humidity(15);
-  traits.set_visual_max_humidity(65);
+  // Skipped on the hydrostat profile, which does not advertise humidity support.
+  if (!hydrostat) {
+    traits.set_visual_min_humidity(15);
+    traits.set_visual_max_humidity(65);
+  }
   
   return traits;
 }
@@ -201,7 +206,9 @@ void AuroraClimate::control(const climate::ClimateCall &call) {
   // Handle target humidity (mode-aware: humidification in heat, dehumidification in cool)
   // Humidistat is system-wide (not per-zone), but routing is per-zone based on zone mode.
   if (call.get_target_humidity().has_value()) {
-    if (!this->parent_->is_setup_complete()) {
+    if (this->is_hydrostat_profile_()) {
+      ESP_LOGW(TAG, "Zone %d: ignoring humidity target — HydroStat has no humidity control", this->zone_);
+    } else if (!this->parent_->is_setup_complete()) {
       ESP_LOGW(TAG, "Skipping humidity target write — setup not complete");
     } else {
       char prefix[32];
@@ -437,19 +444,23 @@ void AuroraClimate::update_state_() {
 
   // === Shared by both paths ===
 
-  // Update current humidity (system-wide from register 741 — IZ2 zones share one sensor)
-  float rh = this->parent_->get_relative_humidity();
-  if (!std::isnan(rh)) {
-    this->current_humidity = rh;
-  }
+  // Humidity state is only published on profiles that advertise humidity support.
+  // The hydrostat profile has no humidity sensor or humidistat target.
+  if (!this->is_hydrostat_profile_()) {
+    // Update current humidity (system-wide from register 741 — IZ2 zones share one sensor)
+    float rh = this->parent_->get_relative_humidity();
+    if (!std::isnan(rh)) {
+      this->current_humidity = rh;
+    }
 
-  // Target humidity — helper returns NAN without has_humidistat_targets() or bad cache.
-  // Only assign when finite. Never force NAN onto the climate field (HA round() crash; see
-  // dry-contact branch comment above). Default/zero remains until a real target arrives.
-  if (!this->parent_->humidity_target_cooldown_active()) {
-    float humidity_target = read_mode_humidity_target(this->parent_, this->mode);
-    if (!std::isnan(humidity_target)) {
-      this->target_humidity = humidity_target;
+    // Target humidity — helper returns NAN without has_humidistat_targets() or bad cache.
+    // Only assign when finite. Never force NAN onto the climate field (HA round() crash; see
+    // dry-contact branch comment above). Default/zero remains until a real target arrives.
+    if (!this->parent_->humidity_target_cooldown_active()) {
+      float humidity_target = read_mode_humidity_target(this->parent_, this->mode);
+      if (!std::isnan(humidity_target)) {
+        this->target_humidity = humidity_target;
+      }
     }
   }
 

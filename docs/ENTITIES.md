@@ -78,6 +78,16 @@ Complete reference of all Home Assistant entities created by this component.
 | `iz2_fan_demand` | - | IZ2 fan demand (high byte) | 31005 |
 | `iz2_unit_demand` | - | IZ2 unit demand (low byte) | 31005 |
 
+### HydroStat water-to-water profile notes
+
+With `thermostat: hydrostat`, sensor keys and Home Assistant entity IDs stay the same as on air-to-air units, but a few registers carry different readings. On the water-to-water profile:
+
+- `outdoor_temperature` (register 742) is the **entering load water temperature**: WaterFurnace's 504W11 manual wires the HydroStat OAT and GND terminals to the ELWT well sensor.
+- `leaving_air_temperature` (register 900) is the **leaving load water temperature**.
+- `entering_air_temperature` (register 740) repeats the **tank temperature** (register 502); a HydroStat unit has no return-air sensor.
+- `humidity` (register 741) has no sensor and reads 0.0. The climate entity does not advertise humidity support on this profile.
+- `blower_watts` (registers 1148-1149) can be a **pump power reading**, not an indoor blower: on water-to-water units Aurora's energy kit can place that CT on a pump (York's W2W manual lists load-pump and aux-heat CTs). Keep the entity key, but treat its value as a pump power reading on those units rather than an indoor blower. `pump_watts` (registers 1164-1165) is the separate loop pump register and can read 0 on a fixed-speed flow center.
+
 ### Derived Sensor Details
 
 **COP (Coefficient of Performance)**: computed on-device each cycle:
@@ -189,7 +199,7 @@ Complete reference of all Home Assistant entities created by this component.
 
 The component creates climate entities for thermostat control:
 
-- **Main thermostat**: full HVAC control (heat, cool, auto, emergency heat) with dual setpoints, fan modes, and humidity target
+- **Main thermostat**: full HVAC control (heat, cool, auto, emergency heat) with dual setpoints, fan modes, and humidity target. With `thermostat: hydrostat` the climate entity offers Off, Heat, Cool and Emergency Heat (Boost) only, with temperature targets only: no Auto, fan modes, or current/target humidity.
 - **IZ2 Zone thermostats** (zones 1-6): per-zone climate entities with independent temperature, setpoints, mode, fan, and humidity target controls
 
 The climate entity reports the current **action** in real time: Idle, Heating, Cooling, Drying (active dehumidification), or Fan. The Drying action appears when the VS drive is actively dehumidifying with the reversing valve engaged, or when the AXB dehumidifier relay is active.

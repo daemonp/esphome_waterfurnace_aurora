@@ -41,6 +41,13 @@ class AuroraClimate : public climate::Climate, public Component {
     return this->zone_ > 1 || (this->zone_ == 1 && this->parent_->has_iz2());
   }
 
+  /// True for the main thermostat on a HydroStat water-to-water profile.
+  /// IZ2 zones keep their own full set of controls.
+  bool is_hydrostat_profile_() const {
+    return this->parent_ != nullptr && !this->is_iz2_mode_() &&
+           this->parent_->is_hydrostat_profile();
+  }
+
   void publish_zone_diagnostics_();
 
   WaterFurnaceAurora *parent_{nullptr};
